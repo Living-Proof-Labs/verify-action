@@ -8,15 +8,31 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 from livingproof_evaluator_mock import DESCRIPTORS_ROOT
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_SH = ROOT / "run.sh"
 ACTION = ROOT / "action.yml"
 README = ROOT / "README.md"
-VERIFY_WORKFLOW = ROOT / ".github" / "workflows" / "verify.yml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+VERIFY_WORKFLOW = WORKFLOWS / "verify.yml"
+RELEASE_WORKFLOW = WORKFLOWS / "release.yml"
+MANUAL_WORKFLOW = WORKFLOWS / "manual.yml"
 PYPROJECT = ROOT / "pyproject.toml"
 
+# Permission keys whose write grant is reporting. contents: write on the release job
+# is the semantic-release workflow and is not in this list.
+_REPORTING_WRITE_KEYS = frozenset({"pull-requests", "issues", "checks", "pages", "statuses"})
+# The manual deploy's permissions, and the one stale-deploy summary line. Only
+# release.yml's deploy-docs job may carry them.
+_DEPLOY_DOCS_PERMISSIONS = {
+    "contents": "read",
+    "pages": "write",
+    "id-token": "write",
+}
+_PAGES_WRITE_LINE = "pages: write"
+_STALE_DEPLOY_SUMMARY = 'with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:'
 REPORTING = (
     re.compile(r"pull-requests:\s*write"),
     re.compile(r"checks:\s*write"),
@@ -234,14 +250,142 @@ def test_action_returns_run_reference_and_verdict(tmp_path):
     assert Path(values["run_json"]).read_text(encoding="utf-8") == saved.read_text(encoding="utf-8")
 
 
+def _surfaces() -> list[Path]:
+    """Every file the reporting guard scans: the action, run.sh and every workflow."""
+    return [ACTION, RUN_SH, *sorted(WORKFLOWS.glob("*.yml"))]
+
+
+def _job(text: str, name: str) -> str:
+    """Return one job body, from its key through the line before the next job."""
+    lines = text.splitlines(keepends=True)
+    header = f"  {name}:"
+    start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
+    if start is None:
+        raise AssertionError(f"job {name} is missing")
+    end = start + 1
+    while end < len(lines) and not re.match(r"^  [A-Za-z0-9_-]+:\s*(?:#.*)?$", lines[end]):
+        end += 1
+    return "".join(lines[start:end])
+
+
+def _scalar(value: str) -> str:
+    """One YAML scalar without its trailing comment or quotes."""
+    return re.sub(r"\s+#.*$", "", value.strip()).strip().strip("'\"")
+
+
+def _permissions_value(lines: list[str], indent: int) -> object | None:
+    """The permissions value at one indent: a string, a mapping, or None when absent."""
+    pad = " " * indent
+    key = re.compile(rf"^{pad}[\"']?permissions[\"']?\s*:\s*(.*)$")
+    for number, line in enumerate(lines):
+        match = key.match(line.rstrip("\n"))
+        if not match:
+            continue
+        rest = re.sub(r"^#.*$|\s+#.*$", "", match.group(1)).strip()
+        if rest.startswith("{"):
+            items = rest.strip("{} ").split(",")
+            pairs = [item.split(":", 1) for item in items if ":" in item]
+            return {_scalar(name): _scalar(item) for name, item in pairs}
+        if rest:
+            return _scalar(rest)
+        found: dict[str, str] = {}
+        for follow in lines[number + 1 :]:
+            if not follow.strip() or follow.lstrip().startswith("#"):
+                continue
+            if len(follow) - len(follow.lstrip(" ")) <= indent:
+                break
+            name, _, item = follow.strip().partition(":")
+            found[_scalar(name)] = _scalar(item)
+        return found
+    return None
+
+
+def _permissions_entries(text: str) -> list[tuple[str | None, object]]:
+    """Top-level permissions (job None), then each job's permissions, parsed per job."""
+    entries: list[tuple[str | None, object]] = []
+    lines = text.splitlines(keepends=True)
+    jobs_at = next((i for i, line in enumerate(lines) if re.match(r"^jobs:\s*(#.*)?$", line)), None)
+    top = _permissions_value(lines[:jobs_at], 0)
+    if top is not None:
+        entries.append((None, top))
+    if jobs_at is None:
+        return entries
+    for name in re.findall(
+        r"(?m)^  [\"']?([A-Za-z0-9_-]+)[\"']?:\s*(?:#.*)?$", "".join(lines[jobs_at:])
+    ):
+        value = _permissions_value(_job("".join(lines[jobs_at:]), name).splitlines(), 4)
+        if value is not None:
+            entries.append((name, value))
+    return entries
+
+
+def _is_release_deploy_docs(path: Path, name: str | None) -> bool:
+    """The one job that may publish the manual: release.yml's deploy-docs."""
+    return path == RELEASE_WORKFLOW and name == "deploy-docs"
+
+
+def _reporting_writes(value: object) -> list[str]:
+    """Reporting writes and write-all granted by one permissions value."""
+    if value == "write-all":
+        return ["write-all"]
+    if not isinstance(value, dict):
+        return []
+    return [
+        f"{key}: write"
+        for key, item in value.items()
+        if key in _REPORTING_WRITE_KEYS and item == "write"
+    ]
+
+
+def _permission_problems(text: str, path: Path) -> list[str]:
+    """Reporting writes in the parsed top-level and per-job permissions.
+
+    Only release.yml's deploy-docs job may grant ``pages: write``, and only as the
+    exact mapping. Any other reporting write, anywhere, is a problem.
+    """
+    problems: list[str] = []
+    for name, value in _permissions_entries(text):
+        if _is_release_deploy_docs(path, name):
+            if value != _DEPLOY_DOCS_PERMISSIONS:
+                problems.append("deploy-docs permissions are not the manual deploy mapping")
+            continue
+        problems.extend(f"{name or 'workflow'} {write}" for write in _reporting_writes(value))
+    return problems
+
+
+def _without_deploy_docs_allowance(text: str, path: Path) -> str:
+    """Drop release.yml deploy-docs's literal pages line and known stale-deploy summary line.
+
+    The same lines in any other file or job, and every other summary line, stay visible
+    to the reporting scan. Other permission spellings are read by the parsed check.
+    """
+    if path != RELEASE_WORKFLOW or not re.search(r"(?m)^  deploy-docs:\s*$", text):
+        return text
+    job = _job(text, "deploy-docs")
+    kept = [
+        line
+        for line in job.splitlines(keepends=True)
+        if line.strip() not in {_STALE_DEPLOY_SUMMARY, _PAGES_WRITE_LINE}
+    ]
+    return text.replace(job, "".join(kept), 1)
+
+
+def _reporting_problems(path: Path, text: str) -> list[str]:
+    """Everything the reporting guard refuses in one file's text."""
+    problems: list[str] = []
+    if path.suffix == ".yml":
+        problems.extend(f"{path.name} {item}" for item in _permission_problems(text, path))
+    scanned = _without_deploy_docs_allowance(text, path)
+    for pattern in REPORTING:
+        if pattern.search(scanned):
+            problems.append(f"{path.name} matches {pattern.pattern}")
+    return problems
+
+
 def test_action_does_not_report():
-    surfaces = [ACTION, RUN_SH, VERIFY_WORKFLOW, ROOT / ".github" / "workflows" / "manual.yml"]
     hits = []
-    for path in surfaces:
-        text = path.read_text(encoding="utf-8")
-        for pattern in REPORTING:
-            if pattern.search(text):
-                hits.append(f"{path.relative_to(ROOT)} matches {pattern.pattern}")
+    for path in _surfaces():
+        hits.extend(_reporting_problems(path, path.read_text(encoding="utf-8")))
     assert hits == []
 
 
@@ -307,3 +451,207 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     fixture = json.loads((ROOT / "fixtures" / "config.json").read_text(encoding="utf-8"))
     assert fixture["format"] == "livingproof-verifier-config/1.0.0"
     assert (ROOT / "fixtures" / "manifest.json").is_file()
+
+
+def test_reporting_scan_covers_release_yml_and_every_workflow():
+    surfaces = _surfaces()
+    assert RELEASE_WORKFLOW in surfaces, "release.yml is not scanned for reporting"
+    assert ACTION in surfaces
+    assert RUN_SH in surfaces
+    workflows = sorted(WORKFLOWS.glob("*.yml"))
+    assert {VERIFY_WORKFLOW, MANUAL_WORKFLOW} <= set(workflows)
+    missing = [path.name for path in workflows if path not in surfaces]
+    assert missing == [], f"workflows not scanned for reporting: {missing}"
+
+
+def _release_deploy_docs_job() -> str:
+    return _job(RELEASE_WORKFLOW.read_text(encoding="utf-8"), "deploy-docs")
+
+
+def test_release_deploy_docs_keeps_only_its_pages_grant_and_summary_line():
+    job = _release_deploy_docs_job()
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    assert dict(_permissions_entries(text))["deploy-docs"] == _DEPLOY_DOCS_PERMISSIONS
+    summary_lines = [line.strip() for line in job.splitlines() if "GITHUB_STEP_SUMMARY" in line]
+    assert summary_lines == [_STALE_DEPLOY_SUMMARY]
+    assert _reporting_problems(RELEASE_WORKFLOW, text) == []
+    other_jobs = text.replace(job, "", 1)
+    assert "GITHUB_STEP_SUMMARY" not in other_jobs
+    assert not re.search(r"pages:\s*['\"]?write", other_jobs)
+
+
+def _synthetic_release(*extra_jobs: str, deploy_docs: str | None = None) -> str:
+    """A small release.yml-shaped workflow. The real file is never edited."""
+    deploy = deploy_docs or (
+        "  deploy-docs:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    permissions:\n"
+        "      contents: read\n"
+        "      pages: write\n"
+        "      id-token: write\n"
+        "    steps:\n"
+        "      - run: |\n"
+        "          python3 - <<'PYTHON'\n"
+        f"          {_STALE_DEPLOY_SUMMARY}\n"
+        "          PYTHON\n"
+    )
+    other = (
+        "  build-manual:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    permissions:\n"
+        "      contents: read\n"
+        "    steps:\n"
+        "      - run: task manual:build\n"
+    )
+    return (
+        "name: Release\n"
+        "on:\n  push:\n    branches: [main]\n"
+        "permissions:\n  contents: read\n"
+        "jobs:\n" + other + deploy + "".join(extra_jobs)
+    )
+
+
+def test_synthetic_release_with_only_the_deploy_docs_allowance_passes():
+    text = _synthetic_release()
+    assert _reporting_problems(RELEASE_WORKFLOW, text) == []
+    assert _permission_problems(text, RELEASE_WORKFLOW) == []
+
+
+def test_pull_requests_write_with_github_script_in_release_yml_fails():
+    """A reporting job added to release.yml must fail, as it did before the manual."""
+    job = (
+        "  report:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    permissions:\n"
+        "      pull-requests: write\n"
+        "    steps:\n"
+        "      - uses: actions/github-script@v7\n"
+    )
+    problems = _reporting_problems(RELEASE_WORKFLOW, _synthetic_release(job))
+    assert "release.yml matches pull-requests:\\s*write" in problems, problems
+    assert "release.yml matches actions/github-script" in problems, problems
+    assert "release.yml report pull-requests: write" in problems, problems
+
+
+@pytest.mark.parametrize("grant", ["issues", "checks", "pull-requests", "statuses"])
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_other_reporting_job_permissions_in_release_yml_fail(grant: str, quote: str):
+    job = (
+        "  report:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    permissions:\n"
+        f"      {grant}: {quote}write{quote} # reports\n"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    problems = _reporting_problems(RELEASE_WORKFLOW, _synthetic_release(job))
+    assert f"release.yml report {grant}: write" in problems, problems
+
+
+@pytest.mark.parametrize("grant", ["'write'", '"write"', "write"])
+@pytest.mark.parametrize("extra", ["", "      contents: read\n      id-token: write\n"])
+def test_pages_write_on_another_release_job_fails(grant: str, extra: str):
+    """The exact deploy-docs mapping on a differently named job is still refused."""
+    job = (
+        "  publish:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    permissions:\n"
+        f"      pages: {grant}\n"
+        f"{extra}"
+        "    steps:\n"
+        "      - run: echo hi\n"
+    )
+    problems = _reporting_problems(RELEASE_WORKFLOW, _synthetic_release(job))
+    assert "release.yml publish pages: write" in problems, problems
+
+
+@pytest.mark.parametrize("name", ["verify.yml", "manual.yml"])
+def test_deploy_docs_job_in_another_workflow_cannot_write_pages(name: str):
+    path = WORKFLOWS / name
+    problems = _reporting_problems(path, _synthetic_release())
+    assert f"{name} deploy-docs pages: write" in problems, problems
+    assert f"{name} matches pages:\\s*write" in problems, problems
+    assert f"{name} matches GITHUB_STEP_SUMMARY" in problems, problems
+
+
+_DEPLOY_DOCS_PERMISSION_EDITS = [
+    pytest.param("issues: write", id="issues-write"),
+    pytest.param("checks: write", id="checks-write"),
+    pytest.param("pull-requests: write", id="pull-requests-write"),
+    pytest.param("statuses: write", id="statuses-write"),
+    pytest.param("issues: 'write'", id="issues-single-quoted"),
+    pytest.param('checks: "write"', id="checks-double-quoted"),
+    pytest.param("issues: write # keep", id="issues-commented"),
+    pytest.param("contents: write", id="contents-write"),
+    pytest.param("actions: write", id="actions-write"),
+    pytest.param("deployments: 'write'", id="deployments-quoted"),
+]
+
+
+@pytest.mark.parametrize("line", _DEPLOY_DOCS_PERMISSION_EDITS)
+def test_another_permission_on_deploy_docs_fails(line: str):
+    deploy = _synthetic_release().split("  deploy-docs:\n", 1)[1]
+    deploy = deploy.replace("      id-token: write\n", f"      id-token: write\n      {line}\n", 1)
+    text = _synthetic_release(deploy_docs=f"  deploy-docs:\n{deploy}")
+    problems = _reporting_problems(RELEASE_WORKFLOW, text)
+    assert "release.yml deploy-docs permissions are not the manual deploy mapping" in problems, (
+        problems
+    )
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "      - uses: actions/github-script@v7\n",
+        "      - uses: dorny/test-reporter@v1\n",
+        "      - uses: actions/upload-pages-artifact@v3\n",
+    ],
+)
+def test_reporting_step_in_deploy_docs_fails(step: str):
+    base = _synthetic_release().split("  deploy-docs:\n", 1)[1]
+    text = _synthetic_release(deploy_docs=f"  deploy-docs:\n{base}{step}")
+    assert _reporting_problems(RELEASE_WORKFLOW, text), step
+
+
+def test_summary_line_in_deploy_docs_other_than_the_stale_one_fails():
+    base = _synthetic_release().split("  deploy-docs:\n", 1)[1]
+    step = '      - run: echo hi >> "$GITHUB_STEP_SUMMARY"\n'
+    text = _synthetic_release(deploy_docs=f"  deploy-docs:\n{base}{step}")
+    problems = _reporting_problems(RELEASE_WORKFLOW, text)
+    assert "release.yml matches GITHUB_STEP_SUMMARY" in problems, problems
+
+
+def test_summary_line_in_another_release_job_fails():
+    job = (
+        "  notify:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    steps:\n"
+        "      - run: |\n"
+        f"          {_STALE_DEPLOY_SUMMARY}\n"
+    )
+    problems = _reporting_problems(RELEASE_WORKFLOW, _synthetic_release(job))
+    assert "release.yml matches GITHUB_STEP_SUMMARY" in problems, problems
+
+
+def test_changed_stale_summary_line_in_deploy_docs_fails():
+    deploy = _synthetic_release().split("  deploy-docs:\n", 1)[1]
+    deploy = deploy.replace(_STALE_DEPLOY_SUMMARY, _STALE_DEPLOY_SUMMARY.replace('"a"', '"w"'), 1)
+    text = _synthetic_release(deploy_docs=f"  deploy-docs:\n{deploy}")
+    problems = _reporting_problems(RELEASE_WORKFLOW, text)
+    assert "release.yml matches GITHUB_STEP_SUMMARY" in problems, problems
+
+
+@pytest.mark.parametrize("where", ["workflow", "job"])
+@pytest.mark.parametrize("spelling", ["write-all", "'write-all'"])
+def test_write_all_in_release_yml_fails(where: str, spelling: str):
+    if where == "workflow":
+        text = _synthetic_release().replace(
+            "permissions:\n  contents: read\njobs:", f"permissions: {spelling}\njobs:", 1
+        )
+    else:
+        text = _synthetic_release().replace(
+            "    permissions:\n      contents: read\n    steps:\n      - run: task manual:build",
+            f"    permissions: {spelling}\n    steps:\n      - run: task manual:build",
+            1,
+        )
+    assert "write-all" in " ".join(_permission_problems(text, RELEASE_WORKFLOW))
