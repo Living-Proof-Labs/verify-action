@@ -2,9 +2,26 @@
 
 Runs verification in GitHub Actions.
 
-Start with the [repository overview](../README.md) for current scope and usage.
-This manual is a boilerplate scaffold; detailed guides and generated references
-will be added as the repository matures.
+## Scope
+
+Run verification and save the result. Return the run reference and any recorded
+verdict immediately. No report generation or publication.
+
+## Current limits
+
+- The job must run in the Living Proof image. `ghcr.io/living-proof-labs/livingproof:4.0.3`
+  still ships verifier 10; the `runs/<id>/` results layout needs verifier 11 or later
+  until that image is rebuilt.
+- A recorded FAIL exits 0, because the run completed and its results were saved. Gate
+  on the `verdict` output.
+
+## First useful action
+
+Copy the workflow example on [Inputs and outputs](../inputs.md), point `config` at
+your verifier config, and gate on the `verdict` output. What the action returns is on
+[Contracts](../contracts.md).
 
 - [Documentation home](https://docs.livingprooflabs.com/)
+- [Repository overview](../README.md)
 - [Contribute](contribute.md)
+- [Help](../help.md)
