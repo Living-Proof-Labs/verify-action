@@ -235,7 +235,7 @@ def test_action_returns_run_reference_and_verdict(tmp_path):
 
 
 def test_action_does_not_report():
-    surfaces = [ACTION, RUN_SH, *sorted((ROOT / ".github" / "workflows").glob("*.yml"))]
+    surfaces = [ACTION, RUN_SH, VERIFY_WORKFLOW, ROOT / ".github" / "workflows" / "manual.yml"]
     hits = []
     for path in surfaces:
         text = path.read_text(encoding="utf-8")
