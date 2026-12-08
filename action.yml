@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Verify
+description: >-
+  Run livingproof verifier run and save the results folder.
+  Return the run reference and verdict. Do not post pull request comments,
+  check-run summaries, or publications.
+
+inputs:
+  config:
+    description: Path to the verification run configuration JSON.
+    required: true
+  output:
+    description: Results folder. The run is written as runs/<id>/ under this path.
+    required: true
+  evaluators:
+    description: >-
+      Space-separated evaluator descriptor paths. When set, replaces the
+      config's evaluators. Empty means no override.
+    required: false
+    default: ""
+  scenario:
+    description: Scenario passed through to the CLI.
+    required: false
+    default: ""
+  robot:
+    description: Robot passed through to the CLI.
+    required: false
+    default: ""
+
+outputs:
+  run_id:
+    description: Identifier of the saved run.
+    value: ${{ steps.verify.outputs.run_id }}
+  verdict:
+    description: Recorded verdict (PASS, FAIL, or INCONCLUSIVE).
+    value: ${{ steps.verify.outputs.verdict }}
+  run_json:
+    description: Path to the saved run.json.
+    value: ${{ steps.verify.outputs.run_json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run livingproof verifier
+      id: verify
+      shell: bash
+      env:
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_EVALUATORS: ${{ inputs.evaluators }}
+        INPUT_SCENARIO: ${{ inputs.scenario }}
+        INPUT_ROBOT: ${{ inputs.robot }}
+      run: bash "${{ github.action_path }}/run.sh"

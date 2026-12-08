@@ -8,6 +8,37 @@ Run verification and save the result. Return the run reference and any recorded 
 
 Reusable GitHub Actions workflow (YAML) and the Living Proof image.
 
+## Usage
+
+Run the job in the Living Proof image. The action calls `livingproof verifier run --config … --output …` and saves the results folder. It returns `run_id`, `verdict`, and `run_json`. It does not post pull request comments, check-run summaries, or publications.
+
+`ghcr.io/living-proof-labs/livingproof:4.0.3` still ships verifier 10. The `runs/<id>/` results layout needs verifier 11 or later, until that image is rebuilt ([livingproof#261](https://github.com/Living-Proof-Labs/livingproof/issues/261)).
+
+A recorded FAIL exits 0, because the run completed and its results were saved. Gate on the `verdict` output.
+
+```yaml
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/living-proof-labs/livingproof:4.0.3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: verify
+        uses: Living-Proof-Labs/verify-action@v1.1.0
+        with:
+          config: verifier.json
+          output: results
+          evaluators: ""
+          scenario: ""
+          robot: ""
+      - name: Gate on the recorded verdict
+        env:
+          VERDICT: ${{ steps.verify.outputs.verdict }}
+        run: test "$VERDICT" = PASS
+```
+
+`config` and `output` are the CLI flags. `evaluators`, `scenario`, and `robot` are optional pass-throughs. `evaluators` is space-separated. An empty `evaluators` value does not override the config. Pin `v1.1.0`, the release this change cuts.
+
 ## Relationships
 
 Calls [Living Proof](https://github.com/Living-Proof-Labs/livingproof) to run [Verifier](https://github.com/Living-Proof-Labs/livingproof-verifier) and save via [GitHub Actions storage](https://github.com/Living-Proof-Labs/livingproof-results-github-actions). [Report Action](https://github.com/Living-Proof-Labs/report-action) runs independently.

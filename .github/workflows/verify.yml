@@ -19,9 +19,38 @@ jobs:
         with:
           version: '3.54.0'
       - if: hashFiles('Taskfile.yml') != ''
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - if: hashFiles('Taskfile.yml') != ''
         run: |
           task setup
           task verify
+      - name: Resolve the fixture evaluator
+        if: hashFiles('Taskfile.yml') != ''
+        id: fixture
+        run: |
+          root="$(uv run --no-sync --no-python-downloads python -c 'from livingproof_evaluator_mock import DESCRIPTORS_ROOT; print(DESCRIPTORS_ROOT)')"
+          echo "evaluators=${root}/mock-evaluator-pass.json" >> "$GITHUB_OUTPUT"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Exercise the action against the fixture
+        id: exercise
+        if: hashFiles('Taskfile.yml') != ''
+        uses: ./
+        with:
+          config: fixtures/config.json
+          output: results/fixture
+          evaluators: ${{ steps.fixture.outputs.evaluators }}
+          scenario: left
+          robot: demo
+      - name: Require the saved run reference and verdict
+        if: hashFiles('Taskfile.yml') != ''
+        env:
+          VERDICT: ${{ steps.exercise.outputs.verdict }}
+          RUN_ID: ${{ steps.exercise.outputs.run_id }}
+          RUN_JSON: ${{ steps.exercise.outputs.run_json }}
+        run: |
+          test "$VERDICT" = PASS
+          test -n "$RUN_ID"
+          test -f "$RUN_JSON"
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
     permissions:
