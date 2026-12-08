@@ -273,19 +273,37 @@ def test_evaluator_pin_is_4_2_0():
 def test_readme_uses_the_livingproof_image():
     text = README.read_text(encoding="utf-8")
     assert "ghcr.io/living-proof-labs/livingproof:4.0.3" in text
+    assert "still ships verifier 10" in text
+    assert "needs verifier 11 or later" in text
+    assert "https://github.com/Living-Proof-Labs/livingproof/issues/261" in text
     assert "livingproof verifier run" in text
     assert "config:" in text
     assert "output:" in text
+    assert "space-separated" in text
+    assert "FAIL exits 0" in text
+    assert "Gate on the `verdict` output" in text
+
+
+def test_readme_verify_action_refs_are_full_versions():
+    refs = re.findall(r"Living-Proof-Labs/verify-action@(\S+)", README.read_text(encoding="utf-8"))
+    assert refs
+    for ref in refs:
+        assert re.fullmatch(r"v\d+\.\d+\.\d+", ref), ref
 
 
 def test_exercise_workflow_passes_the_fixture_inputs():
     text = VERIFY_WORKFLOW.read_text(encoding="utf-8")
     assert "uses: ./" in text
+    assert "id: exercise" in text
     assert "config: fixtures/config.json" in text
     assert "output: results/fixture" in text
     assert "evaluators:" in text
     assert "scenario:" in text
     assert "robot:" in text
+    assert "steps.exercise.outputs.verdict" in text
+    assert "steps.exercise.outputs.run_id" in text
+    assert "steps.exercise.outputs.run_json" in text
+    assert 'test "$VERDICT" = PASS' in text
     fixture = json.loads((ROOT / "fixtures" / "config.json").read_text(encoding="utf-8"))
     assert fixture["format"] == "livingproof-verifier-config/1.0.0"
     assert (ROOT / "fixtures" / "manifest.json").is_file()
