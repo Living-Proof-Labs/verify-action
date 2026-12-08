@@ -1,0 +1,28 @@
+[project]
+name = "verify-action"
+version = "0.0.0"
+description = "Thin GitHub Action that calls livingproof verifier run."
+requires-python = ">=3.12"
+dependencies = [
+    "livingproof==4.0.3",
+    "livingproof-verifier==11.0.2",
+    "livingproof-evaluator==4.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "ruff>=0.14.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["tests"]
