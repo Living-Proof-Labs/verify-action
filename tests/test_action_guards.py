@@ -81,6 +81,7 @@ def _base_env(tmp_path: Path) -> dict[str, str]:
         "LIVINGPROOF_VERIFIER_EVALUATOR",
         "LIVINGPROOF_VERIFIER_SCENARIO",
         "LIVINGPROOF_VERIFIER_ROBOT",
+        "LIVINGPROOF_VERIFIER_SIM",
         "LIVINGPROOF_VERIFIER_CONFIG",
         "LIVINGPROOF_VERIFIER_OUTPUT",
     ):
@@ -193,10 +194,146 @@ def test_action_forwards_robot(tmp_path):
     env = _base_env(tmp_path)
     env["INPUT_CONFIG"] = str(config)
     env["INPUT_OUTPUT"] = str(output)
-    env["INPUT_ROBOT"] = "demo"
+    env["INPUT_ROBOT"] = "mock"
     completed = _run_action(tmp_path, env)
     assert completed.returncode == 0, completed.stderr
-    assert "--robot is not wired yet; 'demo'" in completed.stderr
+    assert "not wired yet" not in completed.stderr
+    _saved_run(output)
+
+
+def test_action_forwards_unknown_robot(tmp_path):
+    descriptors = _descriptors()
+    config = _config(tmp_path, descriptors / "mock-evaluator-pass.json")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_ROBOT"] = "nope-robot"
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 1
+    assert "nope-robot" in completed.stderr
+    assert not (output / "runs").exists()
+
+
+def _sim_env(tmp_path: Path, sim: str | None) -> tuple[dict[str, str], Path]:
+    config = _config(tmp_path, _descriptors() / "mock-evaluator-pass.json")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    if sim is not None:
+        env["INPUT_SIM"] = sim
+    return env, output
+
+
+def test_action_forwards_sim(tmp_path):
+    env, output = _sim_env(tmp_path, "mock")
+    env["INPUT_ROBOT"] = "mock"
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    document = _saved_run(output)
+    assert document["provenance"]["simulator"]["name"] == "mock"
+
+
+def test_action_forwards_unknown_sim(tmp_path):
+    env, output = _sim_env(tmp_path, "nope-sim")
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 1
+    assert "nope-sim" in completed.stderr
+    assert not (output / "runs").exists()
+
+
+@pytest.mark.parametrize("sim", [None, ""])
+def test_action_without_sim_records_no_simulator(tmp_path, sim):
+    env, output = _sim_env(tmp_path, sim)
+    env["INPUT_ROBOT"] = "mock"
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert "simulator" not in _saved_run(output)["provenance"]
+
+
+def _capture_sim_env(tmp_path: Path, sim: str | None) -> subprocess.CompletedProcess[str]:
+    """Run run.sh against a stub CLI that records the argument list and the sim variable."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "livingproof").write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' "$@" > "$CAPTURE_ARGS"\n'
+        'printf \'%s\' "${LIVINGPROOF_VERIFIER_SIM-<unset>}" > "$CAPTURE_SIM"\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "livingproof").chmod(0o755)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["CAPTURE_ARGS"] = str(tmp_path / "args")
+    env["CAPTURE_SIM"] = str(tmp_path / "sim")
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+    if sim is not None:
+        env["INPUT_SIM"] = sim
+    return _run_action(tmp_path, env)
+
+
+def test_sim_input_reaches_the_verifier_through_its_environment_variable(tmp_path):
+    completed = _capture_sim_env(tmp_path, "mock")
+    assert completed.returncode == 0, completed.stderr
+    assert (tmp_path / "sim").read_text(encoding="utf-8") == "mock"
+    args = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
+    assert "--sim" not in args, "the action passes the simulator by environment, not a flag"
+
+
+@pytest.mark.parametrize("sim", [None, ""])
+def test_empty_sim_means_no_simulator(tmp_path, sim):
+    completed = _capture_sim_env(tmp_path, sim)
+    assert completed.returncode == 0, completed.stderr
+    assert (tmp_path / "sim").read_text(encoding="utf-8") == ""
+    args = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
+    assert not any(arg.startswith("--sim") for arg in args)
+
+
+def test_a_sim_in_the_environment_is_not_inherited_when_the_input_is_empty(tmp_path):
+    env, output = _sim_env(tmp_path, "")
+    env["LIVINGPROOF_VERIFIER_SIM"] = "nope-sim"
+    env["INPUT_ROBOT"] = "mock"
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert "simulator" not in _saved_run(output)["provenance"]
+
+
+def _action_input(name: str) -> str:
+    """The text of one input block in action.yml, from its key to the next input or section."""
+    text = ACTION.read_text(encoding="utf-8")
+    inputs = text[text.index("\ninputs:\n") : text.index("\noutputs:\n")]
+    match = re.search(rf"(?m)^  {name}:\n((?:    .*\n)+)", inputs)
+    assert match, f"action.yml does not declare the {name} input"
+    return match.group(1)
+
+
+def test_sim_input_is_declared_with_its_description_and_default():
+    block = _action_input("sim")
+    assert "description: Simulator passed through to the CLI" in block
+    assert "required: false" in block
+    assert re.search(r'(?m)^    default: ""$', block), "sim must default to the empty string"
+    assert "INPUT_SIM: ${{ inputs.sim }}" in ACTION.read_text(encoding="utf-8")
+
+
+def test_run_script_exports_the_sim_environment_variable_next_to_the_robot():
+    lines = RUN_SH.read_text(encoding="utf-8").splitlines()
+    robot = lines.index('export LIVINGPROOF_VERIFIER_ROBOT="${INPUT_ROBOT:-}"')
+    assert lines[robot + 1] == 'export LIVINGPROOF_VERIFIER_SIM="${INPUT_SIM:-}"'
+
+
+def test_readme_and_docs_describe_the_sim_input():
+    readme = README.read_text(encoding="utf-8")
+    assert re.search(r'(?m)^\s+sim: ""$', readme), "the README example must show the sim input"
+    assert "LIVINGPROOF_VERIFIER_SIM" in readme
+    assert "empty `sim` means no simulator" in readme
+    index = (ROOT / "docs" / "index.md").read_text(encoding="utf-8")
+    assert "`sim`" in index
+    assert "LIVINGPROOF_VERIFIER_SIM" in index
+    assert "provenance.simulator" in index
 
 
 def test_empty_evaluator_does_not_override(tmp_path):
@@ -443,7 +580,8 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "output: results/fixture" in text
     assert "evaluators:" in text
     assert "scenario:" in text
-    assert "robot:" in text
+    assert "robot: mock" in text
+    assert "sim: mock" in text
     assert "steps.exercise.outputs.verdict" in text
     assert "steps.exercise.outputs.run_id" in text
     assert "steps.exercise.outputs.run_json" in text

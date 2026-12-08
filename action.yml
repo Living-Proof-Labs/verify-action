@@ -26,6 +26,10 @@ inputs:
     description: Robot passed through to the CLI.
     required: false
     default: ""
+  sim:
+    description: Simulator passed through to the CLI
+    required: false
+    default: ""
 
 outputs:
   run_id:
@@ -50,4 +54,5 @@ runs:
         INPUT_EVALUATORS: ${{ inputs.evaluators }}
         INPUT_SCENARIO: ${{ inputs.scenario }}
         INPUT_ROBOT: ${{ inputs.robot }}
+        INPUT_SIM: ${{ inputs.sim }}
       run: bash "${{ github.action_path }}/run.sh"

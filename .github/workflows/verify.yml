@@ -40,7 +40,8 @@ jobs:
           output: results/fixture
           evaluators: ${{ steps.fixture.outputs.evaluators }}
           scenario: left
-          robot: demo
+          robot: mock
+          sim: mock
       - name: Require the saved run reference and verdict
         if: hashFiles('Taskfile.yml') != ''
         env:
