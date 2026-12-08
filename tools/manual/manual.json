@@ -1,0 +1,41 @@
+{
+  "repository": "verify-action",
+  "title": "Verify Action",
+  "kind": "action",
+  "action": "action.yml",
+  "contract_sections": [
+    "Scope"
+  ],
+  "example_sections": [
+    "Usage"
+  ],
+  "contract_see_also": [
+    {
+      "title": "Living Proof Verifier",
+      "url": "https://docs.livingprooflabs.com/livingproof-verifier/",
+      "scope": "owns `livingproof verifier run`, its flags and the run folder it writes."
+    },
+    {
+      "title": "Living Proof Results",
+      "url": "https://docs.livingprooflabs.com/livingproof-results/",
+      "scope": "owns the run.json schema and the results folder layout."
+    }
+  ],
+  "related": [
+    {
+      "title": "Living Proof Verifier",
+      "url": "https://docs.livingprooflabs.com/livingproof-verifier/",
+      "scope": "Produces verification results and evidence."
+    },
+    {
+      "title": "Report Action",
+      "url": "https://docs.livingprooflabs.com/report-action/",
+      "scope": "Publishes reports from stored verification results."
+    },
+    {
+      "title": "Living Proof Results",
+      "url": "https://docs.livingprooflabs.com/livingproof-results/",
+      "scope": "Defines the result format and storage interface."
+    }
+  ]
+}

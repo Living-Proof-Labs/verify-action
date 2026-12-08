@@ -51,6 +51,10 @@ jobs:
           test "$VERDICT" = PASS
           test -n "$RUN_ID"
           test -f "$RUN_JSON"
+  manual:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/manual.yml
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
     permissions:
@@ -59,7 +63,7 @@ jobs:
   verification-gate:
     name: Repository verification gate
     if: always()
-    needs: [verify, release-candidate]
+    needs: [verify, manual, release-candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
@@ -67,5 +71,5 @@ jobs:
       - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@v1.4.2
         with:
           needs: ${{ toJSON(needs) }}
-          required-jobs: verify, release-candidate
+          required-jobs: verify, manual, release-candidate
           allowed-skips: '{"push":["release-candidate"],"workflow_dispatch":["release-candidate"],"merge_group":["release-candidate"]}'
