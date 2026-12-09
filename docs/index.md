@@ -15,6 +15,13 @@ verdict immediately. No report generation or publication.
 - A recorded FAIL exits 0, because the run completed and its results were saved. Gate
   on the `verdict` output.
 
+## Simulator
+
+The optional `sim` input names a simulator. The action passes it to the verifier as
+`--sim` through `LIVINGPROOF_VERIFIER_SIM`, and the saved run records it in
+`provenance.simulator`. An empty `sim` means no simulator. See the `sim` row on
+[Inputs and outputs](../inputs.md).
+
 ## First useful action
 
 Copy the workflow example on [Inputs and outputs](../inputs.md), point `config` at

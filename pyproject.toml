@@ -5,7 +5,7 @@ description = "Thin GitHub Action that calls livingproof verifier run."
 requires-python = ">=3.12"
 dependencies = [
     "livingproof==4.0.3",
-    "livingproof-verifier==11.0.2",
+    "livingproof-verifier>=11.3.0",
     "livingproof-evaluator==4.2.0",
 ]
 
