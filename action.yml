@@ -27,7 +27,7 @@ inputs:
     required: false
     default: ""
   sim:
-    description: Simulator passed through to the CLI
+    description: Simulator passed through to the CLI (needs livingproof-verifier 11.3.0 or later)
     required: false
     default: ""
 

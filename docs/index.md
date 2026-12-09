@@ -19,8 +19,9 @@ verdict immediately. No report generation or publication.
 
 The optional `sim` input names a simulator. The action passes it to the verifier as
 `--sim` through `LIVINGPROOF_VERIFIER_SIM`, and the saved run records it in
-`provenance.simulator`. An empty `sim` means no simulator. See the `sim` row on
-[Inputs and outputs](../inputs.md).
+`provenance.simulator`. An empty `sim` means no simulator. The `sim` input needs
+verify-action `v1.2.0` or later and livingproof-verifier 11.3.0 or later. See the
+`sim` row on [Inputs and outputs](../inputs.md).
 
 ## First useful action
 
