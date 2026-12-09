@@ -5,7 +5,7 @@ description = "Thin GitHub Action that calls livingproof verifier run."
 requires-python = ">=3.12"
 dependencies = [
     "livingproof==4.0.3",
-    "livingproof-verifier",
+    "livingproof-verifier>=11.3.0",
     "livingproof-evaluator==4.2.0",
 ]
 
@@ -17,11 +17,6 @@ dev = [
 
 [tool.uv]
 package = false
-
-# Draft pin: livingproof-verifier PR 34 head, the first code with --sim. Move to the
-# release containing --sim once it is published, and drop this source.
-[tool.uv.sources]
-livingproof-verifier = { git = "https://github.com/Living-Proof-Labs/livingproof-verifier", rev = "6dca1960b480f1cfa02be33e413fb6db81786fba" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

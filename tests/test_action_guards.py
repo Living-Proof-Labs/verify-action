@@ -540,6 +540,24 @@ def test_action_is_only_the_verifier_command():
     ]
 
 
+def _release(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.match(r"\d+(?:\.\d+)*", text).group(0).split("."))
+
+
+def test_verifier_floor_is_at_least_the_first_release_with_sim():
+    """livingproof-verifier 11.3.0 is the first release with --sim (verifier PR 34)."""
+    import tomllib
+
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    specs = [d for d in data["project"]["dependencies"] if d.startswith("livingproof-verifier")]
+    assert len(specs) == 1, specs
+    match = re.fullmatch(r"livingproof-verifier\s*>=\s*(\S+)", specs[0])
+    assert match, f"livingproof-verifier must be a floor (>=), not {specs[0]!r}"
+    assert _release(match.group(1)) >= (11, 3, 0)
+    assert "livingproof-verifier" not in data.get("tool", {}).get("uv", {}).get("sources", {})
+    assert _release(importlib.metadata.version("livingproof-verifier")) >= (11, 3, 0)
+
+
 def test_evaluator_pin_is_4_2_0():
     assert "livingproof-evaluator==4.2.0" in PYPROJECT.read_text(encoding="utf-8")
     assert importlib.metadata.version("livingproof-evaluator") == "4.2.0"
