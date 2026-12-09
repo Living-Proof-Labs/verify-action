@@ -590,6 +590,28 @@ def test_readme_verify_action_refs_are_full_versions():
         assert re.fullmatch(r"v\d+\.\d+\.\d+", ref), ref
 
 
+def test_readme_sim_example_pins_at_least_the_first_release_with_sim():
+    """verify-action v1.2.0 is the first release with the sim input (PR 11)."""
+    text = README.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^\s+sim: ", text), "the README example must show the sim input"
+    refs = re.findall(r"Living-Proof-Labs/verify-action@v(\d+\.\d+\.\d+)", text)
+    assert refs
+    for ref in refs:
+        assert _release(ref) >= (1, 2, 0), f"README pins verify-action v{ref}, before the sim input"
+
+
+def test_docs_say_sim_needs_the_first_verifier_release_with_sim():
+    pattern = re.compile(r"livingproof-verifier\s+(\d+\.\d+\.\d+) or later")
+    sources = {
+        "README.md": README.read_text(encoding="utf-8"),
+        "docs/index.md": (ROOT / "docs" / "index.md").read_text(encoding="utf-8"),
+    }
+    for name, text in sources.items():
+        floors = pattern.findall(" ".join(text.split()))
+        assert floors, f"{name} must say which livingproof-verifier release sim needs"
+        assert all(_release(floor) >= (11, 3, 0) for floor in floors), (name, floors)
+
+
 def test_exercise_workflow_passes_the_fixture_inputs():
     text = VERIFY_WORKFLOW.read_text(encoding="utf-8")
     assert "uses: ./" in text

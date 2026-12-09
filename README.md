@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: verify
-        uses: Living-Proof-Labs/verify-action@v1.1.0
+        uses: Living-Proof-Labs/verify-action@v1.2.0
         with:
           config: verifier.json
           output: results
@@ -38,7 +38,7 @@ jobs:
         run: test "$VERDICT" = PASS
 ```
 
-`config` and `output` are the CLI flags. `evaluators`, `scenario`, `robot`, and `sim` are optional pass-throughs. `evaluators` is space-separated. An empty `evaluators` value does not override the config. `sim` names a simulator and is passed to the verifier as `--sim` (environment variable `LIVINGPROOF_VERIFIER_SIM`). An empty `sim` means no simulator, and the run records no `provenance.simulator`. Pin `v1.1.0`, the release this change cuts.
+`config` and `output` are the CLI flags. `evaluators`, `scenario`, `robot`, and `sim` are optional pass-throughs. `evaluators` is space-separated. An empty `evaluators` value does not override the config. `sim` names a simulator and is passed to the verifier as `--sim` (environment variable `LIVINGPROOF_VERIFIER_SIM`). An empty `sim` means no simulator, and the run records no `provenance.simulator`. The `sim` input needs verify-action `v1.2.0` or later and livingproof-verifier 11.3.0 or later, the first verifier release with `--sim`.
 
 ## Relationships
 
