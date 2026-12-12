@@ -32,13 +32,14 @@ jobs:
           scenario: ""
           robot: ""
           sim: ""
+          media: "true"
       - name: Gate on the recorded verdict
         env:
           VERDICT: ${{ steps.verify.outputs.verdict }}
         run: test "$VERDICT" = PASS
 ```
 
-`config` and `output` are the CLI flags. `evaluators`, `scenario`, `robot`, and `sim` are optional pass-throughs. `evaluators` is space-separated. An empty `evaluators` value does not override the config. `sim` names a simulator and is passed to the verifier as `--sim` (environment variable `LIVINGPROOF_VERIFIER_SIM`). An empty `sim` means no simulator, and the run records no `provenance.simulator`. The `sim` input needs verify-action `v1.2.0` or later and livingproof-verifier 11.3.0 or later, the first verifier release with `--sim`.
+`config` and `output` are the CLI flags. `evaluators`, `scenario`, `robot`, `sim`, and `media` are optional pass-throughs. `media` (default `"true"`) is passed as `LIVINGPROOF_VERIFIER_MEDIA`: the verifier's `--media` asks the simulator for trial media such as a screencast and records it in the run, and `"false"` is `--no-media`. A verifier release without that option ignores it. `evaluators` is space-separated. An empty `evaluators` value does not override the config. `sim` names a simulator and is passed to the verifier as `--sim` (environment variable `LIVINGPROOF_VERIFIER_SIM`). An empty `sim` means no simulator, and the run records no `provenance.simulator`. The `sim` input needs verify-action `v1.2.0` or later and livingproof-verifier 11.3.0 or later, the first verifier release with `--sim`.
 
 ## Relationships
 

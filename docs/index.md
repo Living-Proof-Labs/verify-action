@@ -23,6 +23,13 @@ The optional `sim` input names a simulator. The action passes it to the verifier
 verify-action `v1.2.0` or later and livingproof-verifier 11.3.0 or later. See the
 `sim` row on [Inputs and outputs](../inputs.md).
 
+## Media
+
+The optional `media` input (default `"true"`) is passed to the verifier through
+`LIVINGPROOF_VERIFIER_MEDIA`. On, the verifier asks the simulator for trial media, such
+as a screencast, and records it in the saved run. `"false"` turns it off, like the
+verifier's `--no-media`. A verifier without that option ignores it.
+
 ## First useful action
 
 Copy the workflow example on [Inputs and outputs](../inputs.md), point `config` at
