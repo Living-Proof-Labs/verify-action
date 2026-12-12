@@ -39,7 +39,7 @@ jobs:
           config: fixtures/config.json
           output: results/fixture
           evaluators: ${{ steps.fixture.outputs.evaluators }}
-          scenario: left
+          scenario: ""
           robot: mock
           sim: mock
       - name: Require the saved run reference and verdict

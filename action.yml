@@ -19,7 +19,11 @@ inputs:
     required: false
     default: ""
   scenario:
-    description: Scenario passed through to the CLI.
+    description: >-
+      Scenario reference such as walk-hallway@0.1.0, passed through to the CLI
+      as LIVINGPROOF_VERIFIER_SCENARIO. Empty means no override, so the config's
+      trial.scenario applies. From the livingproof-verifier release that
+      resolves scenarios, one that cannot be resolved fails the run (exit 1).
     required: false
     default: ""
   robot:
