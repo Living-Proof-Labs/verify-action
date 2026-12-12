@@ -30,6 +30,13 @@ inputs:
     description: Simulator passed through to the CLI (needs livingproof-verifier 11.3.0 or later)
     required: false
     default: ""
+  media:
+    description: >-
+      Trial media such as a screencast, passed through to the CLI as --media or
+      --no-media. On ("true") by default; "false" turns it off. Older verifiers
+      without the option ignore it.
+    required: false
+    default: "true"
 
 outputs:
   run_id:
@@ -55,4 +62,5 @@ runs:
         INPUT_SCENARIO: ${{ inputs.scenario }}
         INPUT_ROBOT: ${{ inputs.robot }}
         INPUT_SIM: ${{ inputs.sim }}
+        INPUT_MEDIA: ${{ inputs.media }}
       run: bash "${{ github.action_path }}/run.sh"

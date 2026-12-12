@@ -82,6 +82,7 @@ def _base_env(tmp_path: Path) -> dict[str, str]:
         "LIVINGPROOF_VERIFIER_SCENARIO",
         "LIVINGPROOF_VERIFIER_ROBOT",
         "LIVINGPROOF_VERIFIER_SIM",
+        "LIVINGPROOF_VERIFIER_MEDIA",
         "LIVINGPROOF_VERIFIER_CONFIG",
         "LIVINGPROOF_VERIFIER_OUTPUT",
     ):
@@ -833,3 +834,40 @@ def test_write_all_in_release_yml_fails(where: str, spelling: str):
             1,
         )
     assert "write-all" in " ".join(_permission_problems(text, RELEASE_WORKFLOW))
+
+
+def _captured_media(tmp_path: Path, media: str | None, inherited: str | None = None) -> str:
+    """Run run.sh against a stub CLI and return the LIVINGPROOF_VERIFIER_MEDIA it saw."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "livingproof").write_text(
+        '#!/bin/sh\nprintf \'%s\' "${LIVINGPROOF_VERIFIER_MEDIA-<unset>}" > "$CAPTURE_MEDIA"\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "livingproof").chmod(0o755)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["CAPTURE_MEDIA"] = str(tmp_path / "media")
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+    if media is not None:
+        env["INPUT_MEDIA"] = media
+    if inherited is not None:
+        env["LIVINGPROOF_VERIFIER_MEDIA"] = inherited
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    return (tmp_path / "media").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("media", ["true", "false"])
+def test_media_input_reaches_the_verifier_through_its_environment_variable(tmp_path, media):
+    assert _captured_media(tmp_path, media) == media
+
+
+@pytest.mark.parametrize("media", [None, ""])
+def test_unset_or_empty_media_passes_empty_so_the_verifier_default_applies(tmp_path, media):
+    # The default lives in the verifier (an empty value is its default, on); an inherited
+    # value never leaks through.
+    assert _captured_media(tmp_path, media, inherited="false") == ""
