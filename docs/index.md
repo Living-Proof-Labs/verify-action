@@ -23,6 +23,14 @@ The optional `sim` input names a simulator. The action passes it to the verifier
 verify-action `v1.2.0` or later and livingproof-verifier 11.3.0 or later. See the
 `sim` row on [Inputs and outputs](../inputs.md).
 
+## Scenario
+
+The optional `scenario` input is a scenario reference such as `walk-hallway@0.1.0`.
+The action passes it unchanged through `LIVINGPROOF_VERIFIER_SCENARIO`, and the
+verifier resolves it and records it in the evidence. An empty `scenario` means no
+override, so the config's `trial.scenario` applies. On a verifier release that resolves
+scenarios, a reference it cannot resolve fails the step with exit 1 and saves no run.
+
 ## Media
 
 The optional `media` input (default `"true"`) is passed to the verifier through

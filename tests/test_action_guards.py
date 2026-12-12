@@ -175,17 +175,51 @@ def test_action_forwards_evaluators(tmp_path):
     assert document["verdict"] == "FAIL"
 
 
-def test_action_forwards_scenario(tmp_path):
-    descriptors = _descriptors()
-    config = _config(tmp_path, descriptors / "mock-evaluator-pass.json")
-    output = tmp_path / "results"
+def _captured_scenario(
+    tmp_path: Path, scenario: str | None, inherited: str | None = None
+) -> tuple[str, list[str]]:
+    """Run run.sh against a stub CLI; return the LIVINGPROOF_VERIFIER_SCENARIO it saw and its args."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "livingproof").write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' "$@" > "$CAPTURE_ARGS"\n'
+        'printf \'%s\' "${LIVINGPROOF_VERIFIER_SCENARIO-<unset>}" > "$CAPTURE_SCENARIO"\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "livingproof").chmod(0o755)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
     env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["CAPTURE_ARGS"] = str(tmp_path / "args")
+    env["CAPTURE_SCENARIO"] = str(tmp_path / "scenario")
     env["INPUT_CONFIG"] = str(config)
-    env["INPUT_OUTPUT"] = str(output)
-    env["INPUT_SCENARIO"] = "left"
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+    if scenario is not None:
+        env["INPUT_SCENARIO"] = scenario
+    if inherited is not None:
+        env["LIVINGPROOF_VERIFIER_SCENARIO"] = inherited
     completed = _run_action(tmp_path, env)
     assert completed.returncode == 0, completed.stderr
-    assert "--scenario is not wired yet; 'left'" in completed.stderr
+    args = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
+    return (tmp_path / "scenario").read_text(encoding="utf-8"), args
+
+
+def test_scenario_input_reaches_the_verifier_unchanged_through_its_environment_variable(tmp_path):
+    # The verifier resolves the reference (and exits 1 when it cannot); the action only passes it.
+    scenario, args = _captured_scenario(tmp_path, "walk-hallway@0.1.0")
+    assert scenario == "walk-hallway@0.1.0"
+    assert not any(arg.startswith("--scenario") for arg in args)
+
+
+@pytest.mark.parametrize("scenario", [None, ""])
+def test_unset_or_empty_scenario_passes_empty_and_an_inherited_one_does_not_leak(
+    tmp_path, scenario
+):
+    # Empty is the verifier's "no flag", so the config's trial.scenario (or none) applies.
+    captured, _args = _captured_scenario(tmp_path, scenario, inherited="walk-hallway@9.9.9")
+    assert captured == ""
 
 
 def test_action_forwards_robot(tmp_path):
