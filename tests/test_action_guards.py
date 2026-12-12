@@ -867,5 +867,7 @@ def test_media_input_reaches_the_verifier_through_its_environment_variable(tmp_p
 
 
 @pytest.mark.parametrize("media", [None, ""])
-def test_media_is_on_when_the_input_is_unset_or_empty(tmp_path, media):
-    assert _captured_media(tmp_path, media, inherited="false") == "true"
+def test_unset_or_empty_media_passes_empty_so_the_verifier_default_applies(tmp_path, media):
+    # The default lives in the verifier (an empty value is its default, on); an inherited
+    # value never leaks through.
+    assert _captured_media(tmp_path, media, inherited="false") == ""
