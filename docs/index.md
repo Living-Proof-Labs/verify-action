@@ -46,6 +46,10 @@ The optional `commit` and `ci-run-url` inputs are passed to the verifier through
 workflow's commit and this run's URL. Another value overrides them; `""` leaves the
 config's `provenance` block in charge. A verifier without those options ignores them.
 
+Because they are on by default, `commit` and `ci-run-url` override a `provenance` block in the verifier config (the verifier ranks them above it); set an input to `""` to let the config value through.
+
+On `pull_request` events `github.sha` is the test merge commit (`refs/pull/<n>/merge`), not the pull request head; to record the head, pass `commit: ${{ github.event.pull_request.head.sha }}`.
+
 ## First useful action
 
 Copy the workflow example on [Inputs and outputs](../inputs.md), point `config` at
