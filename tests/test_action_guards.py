@@ -958,3 +958,25 @@ def test_unset_or_empty_provenance_passes_empty_and_an_inherited_one_does_not_le
     inherited = {name: "stale" for name, _ in _PROVENANCE.values()}
     seen = _captured_provenance(tmp_path, inputs, inherited)
     assert seen == {name: "" for name, _ in _PROVENANCE.values()}
+
+
+def test_the_action_records_commit_and_ci_run_url_in_run_json(tmp_path):
+    """run.sh plus the locked verifier record both inputs as run.json provenance.
+
+    Fails with a verifier that predates --commit / --ci-run-url (before 17.1.0), which
+    ignores the variables and records null.
+    """
+    commit = "1" * 40
+    url = "https://github.com/Living-Proof-Labs/verify-action/actions/runs/123"
+    config = _config(tmp_path, _descriptors() / "mock-evaluator-pass.json")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_COMMIT"] = commit
+    env["INPUT_CI_RUN_URL"] = url
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    provenance = _saved_run(output)["provenance"]
+    assert provenance["commit"] == commit
+    assert provenance["ci_run_url"] == url
