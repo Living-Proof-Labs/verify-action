@@ -83,6 +83,8 @@ def _base_env(tmp_path: Path) -> dict[str, str]:
         "LIVINGPROOF_VERIFIER_ROBOT",
         "LIVINGPROOF_VERIFIER_SIM",
         "LIVINGPROOF_VERIFIER_MEDIA",
+        "LIVINGPROOF_VERIFIER_COMMIT",
+        "LIVINGPROOF_VERIFIER_CI_RUN_URL",
         "LIVINGPROOF_VERIFIER_CONFIG",
         "LIVINGPROOF_VERIFIER_OUTPUT",
     ):
@@ -905,3 +907,54 @@ def test_unset_or_empty_media_passes_empty_so_the_verifier_default_applies(tmp_p
     # The default lives in the verifier (an empty value is its default, on); an inherited
     # value never leaks through.
     assert _captured_media(tmp_path, media, inherited="false") == ""
+
+
+_PROVENANCE = {
+    "INPUT_COMMIT": ("LIVINGPROOF_VERIFIER_COMMIT", "1" * 40),
+    "INPUT_CI_RUN_URL": (
+        "LIVINGPROOF_VERIFIER_CI_RUN_URL",
+        "https://github.com/Living-Proof-Labs/example/actions/runs/123",
+    ),
+}
+
+
+def _captured_provenance(
+    tmp_path: Path, inputs: dict[str, str], inherited: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Run run.sh against a stub CLI and return the provenance variables it saw."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "livingproof").write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n%s\\n' \"${LIVINGPROOF_VERIFIER_COMMIT-<unset>}\" "
+        '"${LIVINGPROOF_VERIFIER_CI_RUN_URL-<unset>}" > "$CAPTURE_PROVENANCE"\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "livingproof").chmod(0o755)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["CAPTURE_PROVENANCE"] = str(tmp_path / "provenance")
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+    env.update(inputs)
+    env.update(inherited or {})
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    commit, url = (tmp_path / "provenance").read_text(encoding="utf-8").splitlines()
+    return {"LIVINGPROOF_VERIFIER_COMMIT": commit, "LIVINGPROOF_VERIFIER_CI_RUN_URL": url}
+
+
+def test_commit_and_ci_run_url_reach_the_verifier_unchanged(tmp_path):
+    seen = _captured_provenance(tmp_path, {key: value for key, (_, value) in _PROVENANCE.items()})
+    assert seen == dict(_PROVENANCE.values())
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_unset_or_empty_provenance_passes_empty_and_an_inherited_one_does_not_leak(tmp_path, value):
+    # Empty is no override in the verifier, so the config's provenance block applies.
+    inputs = {} if value is None else {key: value for key in _PROVENANCE}
+    inherited = {name: "stale" for name, _ in _PROVENANCE.values()}
+    seen = _captured_provenance(tmp_path, inputs, inherited)
+    assert seen == {name: "" for name, _ in _PROVENANCE.values()}

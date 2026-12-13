@@ -38,6 +38,14 @@ The optional `media` input (default `"true"`) is passed to the verifier through
 as a screencast, and records it in the saved run. `"false"` turns it off, like the
 verifier's `--no-media`. A verifier without that option ignores it.
 
+## Provenance
+
+The optional `commit` and `ci-run-url` inputs are passed to the verifier through
+`LIVINGPROOF_VERIFIER_COMMIT` and `LIVINGPROOF_VERIFIER_CI_RUN_URL`, and recorded as
+`provenance.commit` and `provenance.ci_run_url` in the saved run. They default to the
+workflow's commit and this run's URL. Another value overrides them; `""` leaves the
+config's `provenance` block in charge. A verifier without those options ignores them.
+
 ## First useful action
 
 Copy the workflow example on [Inputs and outputs](../inputs.md), point `config` at
