@@ -13,13 +13,12 @@ def _descriptors() -> Path:
 
 
 def _run(tmp_path: Path, descriptor: Path) -> dict:
-    (tmp_path / "manifest.json").write_text("{}\n", encoding="utf-8")
     config = tmp_path / "config.json"
     config.write_text(
         json.dumps(
             {
-                "format": "livingproof-verifier-config/1.0.0",
-                "trial": {"name": "mock", "evidence_manifest": "manifest.json"},
+                "format": "livingproof-verifier-config/2.0.0",
+                "trial": {"name": "mock"},
                 "evaluators": [{"descriptor": str(descriptor)}],
             }
         ),
