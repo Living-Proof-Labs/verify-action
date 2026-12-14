@@ -58,13 +58,12 @@ def _descriptors() -> Path:
 
 
 def _config(tmp_path: Path, descriptor: Path) -> Path:
-    (tmp_path / "manifest.json").write_text("{}\n", encoding="utf-8")
     config = tmp_path / "config.json"
     config.write_text(
         json.dumps(
             {
-                "format": "livingproof-verifier-config/1.0.0",
-                "trial": {"name": "mock", "evidence_manifest": "manifest.json"},
+                "format": "livingproof-verifier-config/2.0.0",
+                "trial": {"name": "mock"},
                 "evaluators": [{"descriptor": str(descriptor)}],
             }
         ),
@@ -664,8 +663,8 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "steps.exercise.outputs.run_json" in text
     assert 'test "$VERDICT" = PASS' in text
     fixture = json.loads((ROOT / "fixtures" / "config.json").read_text(encoding="utf-8"))
-    assert fixture["format"] == "livingproof-verifier-config/1.0.0"
-    assert (ROOT / "fixtures" / "manifest.json").is_file()
+    assert fixture["format"] == "livingproof-verifier-config/2.0.0"
+    assert "evidence_manifest" not in fixture["trial"]
 
 
 def test_reporting_scan_covers_release_yml_and_every_workflow():
