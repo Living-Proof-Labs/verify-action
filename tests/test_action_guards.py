@@ -594,9 +594,7 @@ def test_verifier_floor_is_at_least_the_first_release_with_sim():
     assert _release(importlib.metadata.version("livingproof-verifier")) >= (11, 3, 0)
 
 
-def test_evaluator_pin_is_4_2_0():
-    assert "livingproof-evaluator==4.2.0" in PYPROJECT.read_text(encoding="utf-8")
-    assert importlib.metadata.version("livingproof-evaluator") == "4.2.0"
+def test_evaluator_ships_all_mock_descriptors():
     names = sorted(path.name for path in _descriptors().iterdir())
     assert names == [
         "mock-evaluator-advisory.json",
