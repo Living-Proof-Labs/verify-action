@@ -9,11 +9,22 @@ verdict immediately. No report generation or publication.
 
 ## Current limits
 
-- The job must run in the Living Proof image. `ghcr.io/living-proof-labs/livingproof:4.0.3`
-  still ships verifier 10; the `runs/<id>/` results layout needs verifier 11 or later
-  until that image is rebuilt.
+- When `image` is empty, `livingproof` must be on `PATH` (for example by running the
+  job in the Living Proof image). `ghcr.io/living-proof-labs/livingproof:4.0.3` still
+  ships verifier 10; the `runs/<id>/` results layout needs verifier 11 or later until
+  that image is rebuilt.
 - A recorded FAIL exits 0, because the run completed and its results were saved. Gate
   on the `verdict` output.
+
+## Container image
+
+`image` is an optional Living Proof container image to run `livingproof` inside (for
+example, `ghcr.io/living-proof-labs/livingproof`). Empty runs `livingproof` from
+`PATH`. `image-version` is an optional tag for `image` when `image` is set without a
+tag or digest (for example, `17.0.15`). When `image` is set, the action mounts the
+workspace and `output` folder, resolves the image digest into `LIVINGPROOF_IMAGE_REF`
+when available so `run.json` records `provenance.image`, and runs
+`livingproof verifier run` inside that container.
 
 ## Simulator
 
