@@ -19,6 +19,22 @@ result_file="${tmp_abs}/livingproof-verifier-result.env"
 export LIVINGPROOF_VERIFIER_RESULT_FILE="$result_file"
 rm -f "$result_file"
 
+install_specs=()
+verifier_version="${INPUT_VERIFIER_VERSION:-}"
+verifier_version="${verifier_version#"${verifier_version%%[![:space:]]*}"}"
+verifier_version="${verifier_version%"${verifier_version##*[![:space:]]}"}"
+if [[ -n "$verifier_version" ]]; then
+  install_specs+=("livingproof-verifier=${verifier_version}")
+fi
+if [[ -n "${INPUT_PACKAGES:-}" ]]; then
+  IFS=$' \t\n' read -r -d '' -a extra_packages <<<"$INPUT_PACKAGES" || true
+  for pkg_spec in "${extra_packages[@]+"${extra_packages[@]}"}"; do
+    if [[ -n "$pkg_spec" ]]; then
+      install_specs+=("$pkg_spec")
+    fi
+  done
+fi
+
 if [[ -n "${INPUT_IMAGE:-}" ]]; then
   resolved_image="${INPUT_IMAGE}"
   if [[ -n "${INPUT_IMAGE_VERSION:-}" ]]; then
@@ -171,11 +187,23 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
     mounted_rw+=("$dir")
   }
 
-  docker_args=(
-    run --rm
-    --entrypoint livingproof
-    --user "$(id -u):$(id -g)"
-    -e HOME=/tmp
+  host_uid="$(id -u)"
+  host_gid="$(id -g)"
+  if [[ ${#install_specs[@]} -gt 0 ]]; then
+    docker_args=(
+      run --rm
+      --entrypoint bash
+      -e HOME=/tmp
+    )
+  else
+    docker_args=(
+      run --rm
+      --entrypoint livingproof
+      --user "${host_uid}:${host_gid}"
+      -e HOME=/tmp
+    )
+  fi
+  docker_args+=(
     -e "LIVINGPROOF_VERIFIER_EVALUATOR=${LIVINGPROOF_VERIFIER_EVALUATOR}"
     -e "LIVINGPROOF_VERIFIER_SCENARIO=${LIVINGPROOF_VERIFIER_SCENARIO}"
     -e "LIVINGPROOF_VERIFIER_ROBOT=${LIVINGPROOF_VERIFIER_ROBOT}"
@@ -199,8 +227,34 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
   mount_rw_dir "$output_abs"
 
   docker_args+=(-w "$pwd_abs" "$resolved_image")
-  docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"
+  if [[ ${#install_specs[@]} -gt 0 ]]; then
+    docker "${docker_args[@]}" -c '
+      set -euo pipefail
+      install_count="$1"
+      host_uid="$2"
+      host_gid="$3"
+      config_arg="$4"
+      output_arg="$5"
+      result_file="$6"
+      shift 6
+      livingproof install "${@:1:install_count}"
+      rc=0
+      livingproof verifier run --config "$config_arg" --output "$output_arg" || rc=$?
+      if [[ -e "$output_arg" ]]; then
+        chown -R "${host_uid}:${host_gid}" "$output_arg"
+      fi
+      if [[ -e "$result_file" ]]; then
+        chown "${host_uid}:${host_gid}" "$result_file"
+      fi
+      exit "$rc"
+    ' _ "${#install_specs[@]}" "$host_uid" "$host_gid" "$config_arg" "$output_arg" "$result_file" "${install_specs[@]}"
+  else
+    docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"
+  fi
 else
+  if [[ ${#install_specs[@]} -gt 0 ]]; then
+    livingproof install "${install_specs[@]}"
+  fi
   livingproof verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"
 fi
 

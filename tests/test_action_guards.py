@@ -90,6 +90,8 @@ def _base_env(tmp_path: Path) -> dict[str, str]:
         "LIVINGPROOF_VERIFIER_OUTPUT",
         "INPUT_IMAGE",
         "INPUT_IMAGE_VERSION",
+        "INPUT_VERIFIER_VERSION",
+        "INPUT_PACKAGES",
     ):
         env.pop(name, None)
     env["RUNNER_TEMP"] = str(tmp_path)
@@ -588,10 +590,12 @@ def test_action_is_only_the_verifier_command():
         if "verifier run" in line and not line.lstrip().startswith("#")
     ]
     assert invocations == [
+        'livingproof verifier run --config "$config_arg" --output "$output_arg" || rc=$?',
         'docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"',
         'livingproof verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"',
     ]
     assert "--entrypoint livingproof" in run_text
+    assert "--entrypoint bash" in run_text
 
 
 def _release(text: str) -> tuple[int, ...]:
@@ -695,6 +699,10 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "config: fixtures/container-config.json" in image_job
     assert "output: results/container" in image_job
     assert 'provenance["image"]' in image_job
+    assert "id: exercise-install" in image_job
+    assert "verifier-version: 20.2.5" in image_job
+    assert "packages: livingproof-evaluator=4.3.13" in image_job
+    assert 'provenance["verifier_version"] == "20.2.5"' in image_job
     gate = _job(text, "verification-gate")
     assert "exercise-image" in gate
 
@@ -1465,3 +1473,258 @@ def test_container_fixture_config_runs_with_mock_evaluator(tmp_path):
     assert doc["evaluators"][0]["id"] == "mock-evaluator-pass"
     assert doc["provenance"]["robot"]["name"] == "mock"
     assert doc["provenance"]["simulator"]["name"] == "mock"
+
+
+def test_package_override_inputs_are_declared_with_report_action_wording():
+    verifier_block = _action_input("verifier-version")
+    assert (
+        "Exact livingproof-verifier version to install with livingproof install" in verifier_block
+    )
+    assert "Empty keeps the image version." in verifier_block
+    assert "required: false" in verifier_block
+    assert re.search(r'(?m)^    default: ""$', verifier_block)
+
+    packages_block = _action_input("packages")
+    assert (
+        "Space-separated NAME=VERSION package specs to install with livingproof" in packages_block
+    )
+    assert "Empty keeps" in packages_block
+    assert "required: false" in packages_block
+    assert re.search(r'(?m)^    default: ""$', packages_block)
+
+    action_text = ACTION.read_text(encoding="utf-8")
+    assert "INPUT_VERIFIER_VERSION: ${{ inputs.verifier-version }}" in action_text
+    assert "INPUT_PACKAGES: ${{ inputs.packages }}" in action_text
+
+
+def test_readme_and_docs_describe_package_override_inputs_like_report_action():
+    for path in (README, ROOT / "docs" / "index.md"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert "`verifier-version` and `packages`" in text, path
+        assert "install exact package versions with `livingproof install`" in text, path
+        assert 'default to `""` to keep the image\'s versions' in text, path
+        assert "callers normally leave them unset" in text, path
+        assert "livingproof-verifier=<version>" in text, path
+        assert "`NAME=VERSION`" in text, path
+
+
+def _stub_livingproof_multi(tmp_path: Path, *, install_rc: int = 0) -> tuple[Path, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    capture = tmp_path / "livingproof-calls.jsonl"
+    script = f"""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+capture = Path({str(capture)!r})
+calls = []
+if capture.exists():
+    calls = [json.loads(line) for line in capture.read_text(encoding="utf-8").splitlines() if line]
+args = sys.argv[1:]
+calls.append(args)
+capture.write_text("\\n".join(json.dumps(c) for c in calls) + "\\n", encoding="utf-8")
+if args[:1] == ["install"]:
+    if {install_rc!r} != 0:
+        print("install failed", file=sys.stderr)
+    sys.exit({install_rc!r})
+sys.exit(0)
+"""
+    lp_bin = bin_dir / "livingproof"
+    lp_bin.write_text(script, encoding="utf-8")
+    lp_bin.chmod(0o755)
+    return bin_dir, capture
+
+
+def _lp_calls(capture: Path) -> list[list[str]]:
+    if not capture.exists():
+        return []
+    return [json.loads(line) for line in capture.read_text(encoding="utf-8").splitlines() if line]
+
+
+def test_run_sh_installs_exact_versions_before_verifier_run(tmp_path):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_VERIFIER_VERSION"] = " 20.2.5 "
+    env["INPUT_PACKAGES"] = "livingproof-sim-mujoco=5.1.0  livingproof-unitree-g1=3.0.0"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture) == [
+        [
+            "install",
+            "livingproof-verifier=20.2.5",
+            "livingproof-sim-mujoco=5.1.0",
+            "livingproof-unitree-g1=3.0.0",
+        ],
+        [
+            "verifier",
+            "run",
+            "--config",
+            str(config),
+            "--output",
+            str(output),
+        ],
+    ]
+
+
+def test_run_sh_packages_supports_multiline_input(tmp_path):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_PACKAGES"] = "\n  livingproof-sim-mujoco=5.1.0\n  livingproof-unitree-g1=3.0.0\n"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture)[0] == [
+        "install",
+        "livingproof-sim-mujoco=5.1.0",
+        "livingproof-unitree-g1=3.0.0",
+    ]
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_run_sh_skips_install_when_package_override_inputs_are_empty_or_whitespace(tmp_path, value):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    if value is not None:
+        env["INPUT_VERIFIER_VERSION"] = value
+        env["INPUT_PACKAGES"] = value
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture) == [
+        ["verifier", "run", "--config", str(config), "--output", str(output)],
+    ]
+
+
+def test_run_sh_packages_does_not_glob_expand(tmp_path):
+    (tmp_path / "pkg-a").write_text("x", encoding="utf-8")
+    (tmp_path / "pkg-b").write_text("y", encoding="utf-8")
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_PACKAGES"] = "pkg-*"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture)[0] == ["install", "pkg-*"]
+
+
+def test_run_sh_install_failure_stops_before_verifier_run(tmp_path):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path, install_rc=1)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_VERIFIER_VERSION"] = "20.2.5"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 1
+    assert "install failed" in completed.stderr
+    assert _lp_calls(capture) == [["install", "livingproof-verifier=20.2.5"]]
+
+
+def test_image_mode_with_package_overrides_installs_runs_and_chowns_in_one_container(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    config = ws / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    digest = "sha256:" + "ef" * 32
+    bin_dir = _stub_docker(
+        tmp_path,
+        repo_digests=[f"ghcr.io/living-proof-labs/livingproof@{digest}"],
+        cached=True,
+    )
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws)
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof"
+    env["INPUT_IMAGE_VERSION"] = "17.0.15"
+    env["INPUT_VERIFIER_VERSION"] = "20.2.5"
+    env["INPUT_PACKAGES"] = "livingproof-evaluator=4.3.13"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "results/container-install"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 0, completed.stderr
+
+    calls = _docker_calls(tmp_path)
+    assert [c["args"][0] for c in calls] == ["image", "image", "run"]
+    run_args = calls[2]["args"]
+    assert "--entrypoint" in run_args and run_args[run_args.index("--entrypoint") + 1] == "bash"
+    assert "--user" not in run_args
+    image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
+    tail = run_args[image_idx + 1 :]
+    assert tail[0] == "-c"
+    assert 'livingproof install "${@:1:install_count}"' in tail[1]
+    assert 'livingproof verifier run --config "$config_arg" --output "$output_arg"' in tail[1]
+    assert 'chown -R "${host_uid}:${host_gid}" "$output_arg"' in tail[1]
+    assert tail[2:9] == [
+        "_",
+        "2",
+        str(os.getuid()),
+        str(os.getgid()),
+        str(config.resolve()),
+        str((ws / "results" / "container-install").resolve()),
+        str((rtemp / "livingproof-verifier-result.env").resolve()),
+    ]
+    assert tail[9:] == ["livingproof-verifier=20.2.5", "livingproof-evaluator=4.3.13"]
+    assert gout.read_text(encoding="utf-8").splitlines() == [
+        "run_json=/tmp/run.json",
+        "run_id=0123",
+        "verdict=PASS",
+    ]
+
+
+def test_image_mode_with_package_overrides_propagates_failure(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    bin_dir = _stub_docker(tmp_path, run_rc=1, write_result=False)
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    env["INPUT_VERIFIER_VERSION"] = "20.2.5"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "out"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 1
+    assert not gout.exists()
