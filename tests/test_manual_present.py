@@ -88,3 +88,20 @@ def test_release_builds_the_manual_after_release_and_deploys_it() -> None:
     assert deploy and "build-manual" in [n.strip() for n in deploy[1].split(",")], (
         "deploy-docs must need build-manual"
     )
+
+
+def test_manual_and_pr_preview_workflows_pin_v2_4_1() -> None:
+    pin = "e242d29088af7929955361d6ac57ba33aa2de589"
+    assert f"build-manual@{pin}" in (WORKFLOWS / "manual.yml").read_text()
+    release_text = (WORKFLOWS / "release.yml").read_text()
+    assert f"build-manual@{pin}" in release_text
+    assert f"publish-pr-previews@{pin}" in release_text
+    assert "upload-pages-artifact@" not in release_text
+    assert "steps.assemble.outputs.published == 'true'" in release_text
+
+    previews_text = (WORKFLOWS / "manual-previews.yml").read_text()
+    assert f"resolve-latest-release@{pin}" in previews_text
+    assert f"publish-pr-previews@{pin}" in previews_text
+    assert "allow-missing-release-bundle: 'true'" in previews_text
+    assert "upload-pages-artifact@" not in previews_text
+    assert "steps.assemble.outputs.published == 'true'" in previews_text
