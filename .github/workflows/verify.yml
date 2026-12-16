@@ -2,7 +2,7 @@
 name: Verify
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, closed]
   merge_group:
     types: [checks_requested]
   workflow_call:
@@ -11,6 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    if: github.event.action != 'closed'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run repository Task verification when configured
@@ -53,17 +54,18 @@ jobs:
           test -n "$RUN_ID"
           test -f "$RUN_JSON"
   manual:
+    if: github.event.action != 'closed'
     permissions:
       contents: read
     uses: ./.github/workflows/manual.yml
   release-candidate:
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.action != 'closed'
     permissions:
       contents: read
     uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@v1.5.10
   verification-gate:
     name: Repository verification gate
-    if: always()
+    if: always() && github.event.action != 'closed'
     needs: [verify, manual, release-candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

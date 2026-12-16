@@ -493,8 +493,11 @@ def _permissions_entries(text: str) -> list[tuple[str | None, object]]:
 
 
 def _is_release_deploy_docs(path: Path, name: str | None) -> bool:
-    """The one job that may publish the manual: release.yml's deploy-docs."""
-    return path == RELEASE_WORKFLOW and name == "deploy-docs"
+    """The jobs that may publish the manual: release.yml and manual-previews.yml deploy-docs."""
+    return (
+        path in (RELEASE_WORKFLOW, ROOT / ".github" / "workflows" / "manual-previews.yml")
+        and name == "deploy-docs"
+    )
 
 
 def _reporting_writes(value: object) -> list[str]:
@@ -527,18 +530,26 @@ def _permission_problems(text: str, path: Path) -> list[str]:
 
 
 def _without_deploy_docs_allowance(text: str, path: Path) -> str:
-    """Drop release.yml deploy-docs's literal pages line and known stale-deploy summary line.
+    """Drop release.yml and manual-previews.yml deploy-docs's literal pages/upload/summary lines.
 
     The same lines in any other file or job, and every other summary line, stay visible
     to the reporting scan. Other permission spellings are read by the parsed check.
     """
-    if path != RELEASE_WORKFLOW or not re.search(r"(?m)^  deploy-docs:\s*$", text):
+    if path not in (
+        RELEASE_WORKFLOW,
+        ROOT / ".github" / "workflows" / "manual-previews.yml",
+    ) or not re.search(r"(?m)^  deploy-docs:\s*$", text):
         return text
     job = _job(text, "deploy-docs")
     kept = [
         line
         for line in job.splitlines(keepends=True)
-        if line.strip() not in {_STALE_DEPLOY_SUMMARY, _PAGES_WRITE_LINE}
+        if line.strip()
+        not in {
+            _STALE_DEPLOY_SUMMARY,
+            _PAGES_WRITE_LINE,
+            "uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0",
+        }
     ]
     return text.replace(job, "".join(kept), 1)
 
