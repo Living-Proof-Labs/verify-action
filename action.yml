@@ -70,6 +70,20 @@ inputs:
       (for example, 17.0.15).
     required: false
     default: ""
+  verifier-version:
+    description: >-
+      Exact livingproof-verifier version to install with livingproof install
+      before running verification. Empty keeps the image version.
+    required: false
+    default: ""
+  packages:
+    description: >-
+      Space-separated NAME=VERSION package specs to install with livingproof
+      install before running verification (for example,
+      livingproof-sim-mujoco=5.1.0 livingproof-unitree-g1=3.0.0). Empty keeps
+      the image versions.
+    required: false
+    default: ""
 
 outputs:
   run_id:
@@ -100,4 +114,6 @@ runs:
         INPUT_CI_RUN_URL: ${{ inputs.ci-run-url }}
         INPUT_IMAGE: ${{ inputs.image }}
         INPUT_IMAGE_VERSION: ${{ inputs.image-version }}
+        INPUT_VERIFIER_VERSION: ${{ inputs.verifier-version }}
+        INPUT_PACKAGES: ${{ inputs.packages }}
       run: bash "${{ github.action_path }}/run.sh"

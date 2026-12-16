@@ -26,6 +26,12 @@ workspace and `output` folder, resolves the image digest into `LIVINGPROOF_IMAGE
 when available so `run.json` records `provenance.image`, and runs
 `livingproof verifier run` inside that container.
 
+`verifier-version` and `packages` install exact package versions with `livingproof install`
+before running verification when set; they default to `""` to keep the image's versions,
+so callers normally leave them unset. `verifier-version` installs
+`livingproof-verifier=<version>`, and `packages` takes space-separated `NAME=VERSION`
+specs (for example `livingproof-sim-mujoco=5.1.0 livingproof-unitree-g1=3.0.0`).
+
 ## Simulator
 
 The optional `sim` input names a simulator. The action passes it to the verifier as
