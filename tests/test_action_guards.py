@@ -588,7 +588,7 @@ def test_action_is_only_the_verifier_command():
         if "verifier run" in line and not line.lstrip().startswith("#")
     ]
     assert invocations == [
-        'docker "${docker_args[@]}" verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"',
+        'docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"',
         'livingproof verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"',
     ]
     assert "--entrypoint livingproof" in run_text
@@ -1168,9 +1168,9 @@ def test_image_mode_pulls_resolves_digest_mounts_workspace_and_writes_outputs(tm
         "verifier",
         "run",
         "--config",
-        "fixtures/config.json",
+        str(config.resolve()),
         "--output",
-        "results/container",
+        str((ws / "results" / "container").resolve()),
     ]
     assert run_args[-len(expected_tail) :] == expected_tail
 
@@ -1326,6 +1326,129 @@ def test_image_mode_does_not_duplicate_mounts_when_pwd_equals_runner_temp(tmp_pa
     run_args = _docker_calls(tmp_path)[-1]["args"]
     mounts = _mount_targets(run_args)
     assert mounts == [f"{tmp_path.resolve()}:{tmp_path.resolve()}"]
+
+
+def test_image_mode_resolves_symlinks_external_paths_and_spaces(tmp_path):
+    ws_real = tmp_path / "real workspace"
+    ws_real.mkdir()
+    ws_link = tmp_path / "ws-link"
+    ws_link.symlink_to(ws_real)
+
+    rt_real = tmp_path / "real temp"
+    rt_real.mkdir()
+    rt_link = tmp_path / "rt-link"
+    rt_link.symlink_to(rt_real)
+
+    ext_cfg_dir = tmp_path / "ext cfg"
+    ext_cfg_dir.mkdir()
+    real_cfg = ext_cfg_dir / "real config.json"
+    real_cfg.write_text("{}", encoding="utf-8")
+    cfg_link = ws_real / "cfg-link.json"
+    cfg_link.symlink_to(real_cfg)
+
+    ext_eval_dir = tmp_path / "ext-eval"
+    ext_eval_dir.mkdir()
+    eval_file = ext_eval_dir / "mock-*.json"
+    eval_file.write_text("{}", encoding="utf-8")
+    eval_link = ws_real / "eval-link.json"
+    eval_link.symlink_to(eval_file)
+    local_eval = ws_real / "local-eval.json"
+    local_eval.write_text("{}", encoding="utf-8")
+
+    bin_dir = _stub_docker(tmp_path)
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws_link)
+    env["RUNNER_TEMP"] = str(rt_link)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    env["INPUT_CONFIG"] = str(ws_link / "cfg-link.json")
+    env["INPUT_OUTPUT"] = str(rt_link / "results dir")
+    env["INPUT_EVALUATORS"] = f"{ws_link / 'eval-link.json'} local-eval.json"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws_link
+    )
+    assert completed.returncode == 0, completed.stderr
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    mounts = _mount_targets(run_args)
+    assert f"{ext_cfg_dir.resolve()}:{ext_cfg_dir.resolve()}:ro" in mounts
+    assert f"{ext_eval_dir.resolve()}:{ext_eval_dir.resolve()}:ro" in mounts
+    assert f"{rt_real.resolve()}:{rt_real.resolve()}" in mounts
+    assert run_args[run_args.index("--config") + 1] == str(real_cfg.resolve())
+    assert run_args[run_args.index("--output") + 1] == str((rt_real / "results dir").resolve())
+    env_flags = [run_args[i + 1] for i, a in enumerate(run_args) if a == "-e"]
+    assert f"LIVINGPROOF_VERIFIER_EVALUATOR={eval_file.resolve()} local-eval.json" in env_flags
+
+
+def test_image_mode_mounts_rw_output_under_ro_pwd_inside_runner_temp(tmp_path):
+    rtemp = tmp_path / "rtemp"
+    pwd = rtemp / "sub"
+    pwd.mkdir(parents=True)
+    (pwd / "config.json").write_text("{}", encoding="utf-8")
+    bin_dir = _stub_docker(tmp_path)
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "out"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=pwd
+    )
+    assert completed.returncode == 0, completed.stderr
+    mounts = _mount_targets(_docker_calls(tmp_path)[-1]["args"])
+    assert f"{pwd.resolve()}:{pwd.resolve()}:ro" in mounts
+    assert f"{rtemp.resolve()}:{rtemp.resolve()}" in mounts
+    assert f"{(pwd / 'out').resolve()}:{(pwd / 'out').resolve()}" in mounts
+
+
+def test_image_mode_prefers_matching_repo_digest_and_propagates_pull_failure(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    first = "sha256:" + "11" * 32
+    second = "sha256:" + "22" * 32
+    bin_dir = _stub_docker(
+        tmp_path,
+        repo_digests=[
+            f"localhost:5000/other@{first}",
+            f"ghcr.io/living-proof-labs/livingproof@{second}",
+        ],
+        cached=True,
+    )
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "out"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 0, completed.stderr
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    env_flags = [run_args[i + 1] for i, a in enumerate(run_args) if a == "-e"]
+    assert (
+        f"LIVINGPROOF_IMAGE_REF=ghcr.io/living-proof-labs/livingproof:17.0.15@{second}" in env_flags
+    )
+
+    # Pull failure propagates without running docker run or writing GITHUB_OUTPUT
+    fail_tmp = tmp_path / "pull-fail"
+    fail_tmp.mkdir()
+    fail_bin = _stub_docker(fail_tmp, cached=False, pull_rc=1)
+    gout = fail_tmp / "github-output.txt"
+    fail_env = _base_env(fail_tmp)
+    fail_env["PATH"] = f"{fail_bin}{os.pathsep}{fail_env.get('PATH', '')}"
+    fail_env["GITHUB_OUTPUT"] = str(gout)
+    fail_env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/missing:0.0.0"
+    fail_env["INPUT_CONFIG"] = str(ws / "config.json")
+    fail_env["INPUT_OUTPUT"] = str(fail_tmp / "out")
+    failed = _run_action(fail_tmp, fail_env)
+    assert failed.returncode != 0
+    assert "manifest unknown" in failed.stderr
+    assert not gout.exists()
+    assert [c["args"][0] for c in _docker_calls(fail_tmp)] == ["image", "pull"]
 
 
 def test_container_fixture_config_runs_with_mock_evaluator(tmp_path):

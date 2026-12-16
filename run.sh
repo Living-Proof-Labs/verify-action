@@ -71,10 +71,45 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
   fi
   if [[ -d "$INPUT_OUTPUT" ]]; then
     output_abs="$(cd -- "$INPUT_OUTPUT" && pwd -P)"
+    output_arg="$output_abs"
   else
     output_parent="$(dirname -- "$INPUT_OUTPUT")"
     mkdir -p -- "$output_parent"
     output_abs="$(cd -- "$output_parent" && pwd -P)"
+    output_arg="${output_abs}/$(basename -- "$INPUT_OUTPUT")"
+  fi
+
+  config_arg="${INPUT_CONFIG:-}"
+  config_dir=""
+  if [[ -n "$config_arg" && -e "$config_arg" ]]; then
+    config_arg="$(readlink -f -- "$config_arg")"
+    config_dir="$(dirname -- "$config_arg")"
+  fi
+
+  evaluator_dirs=()
+  if [[ -n "${INPUT_EVALUATORS:-}" ]]; then
+    IFS=$' \t\n' read -r -a ev_paths <<<"$INPUT_EVALUATORS"
+    resolved_evaluators=()
+    for ev_path in "${ev_paths[@]+"${ev_paths[@]}"}"; do
+      if [[ -e "$ev_path" ]]; then
+        ev_abs="$(readlink -f -- "$ev_path")"
+        evaluator_dirs+=("$(dirname -- "$ev_abs")")
+        if [[ "$ev_abs" == *[[:space:]]* ]]; then
+          if [[ "$ev_abs" == "$pwd_abs"/* && "${ev_abs#"$pwd_abs"/}" != *[[:space:]]* ]]; then
+            resolved_evaluators+=("${ev_abs#"$pwd_abs"/}")
+          else
+            resolved_evaluators+=("$ev_path")
+          fi
+        else
+          resolved_evaluators+=("$ev_abs")
+        fi
+      else
+        resolved_evaluators+=("$ev_path")
+      fi
+    done
+    if [[ ${#resolved_evaluators[@]} -gt 0 ]]; then
+      LIVINGPROOF_VERIFIER_EVALUATOR="${resolved_evaluators[*]}"
+    fi
   fi
 
   mounted_ro=()
@@ -156,23 +191,15 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
 
   mount_ro_dir "$ws_abs"
   mount_ro_dir "$pwd_abs"
-  if [[ -n "${INPUT_CONFIG:-}" && -e "$INPUT_CONFIG" ]]; then
-    config_dir="$(cd -- "$(dirname -- "$INPUT_CONFIG")" && pwd -P)"
-    mount_ro_dir "$config_dir"
-  fi
-  if [[ -n "${INPUT_EVALUATORS:-}" ]]; then
-    for ev_path in $INPUT_EVALUATORS; do
-      if [[ -e "$ev_path" ]]; then
-        ev_dir="$(cd -- "$(dirname -- "$ev_path")" && pwd -P)"
-        mount_ro_dir "$ev_dir"
-      fi
-    done
-  fi
+  mount_ro_dir "$config_dir"
+  for ev_dir in "${evaluator_dirs[@]+"${evaluator_dirs[@]}"}"; do
+    mount_ro_dir "$ev_dir"
+  done
   mount_rw_dir "$tmp_abs"
   mount_rw_dir "$output_abs"
 
   docker_args+=(-w "$pwd_abs" "$resolved_image")
-  docker "${docker_args[@]}" verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"
+  docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"
 else
   livingproof verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"
 fi

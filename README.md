@@ -10,7 +10,7 @@ Reusable GitHub Actions workflow (YAML) and the Living Proof image.
 
 ## Usage
 
-Run the job in the Living Proof image. The action calls `livingproof verifier run --config … --output …` and saves the results folder. It returns `run_id`, `verdict`, and `run_json`. It does not post pull request comments, check-run summaries, or publications.
+Set `image` (and optionally `image-version`) to run inside a Living Proof container image, or leave `image` empty when `livingproof` is already on `PATH` (for example by running the job in the Living Proof image). The action calls `livingproof verifier run --config … --output …` and saves the results folder. It returns `run_id`, `verdict`, and `run_json`. It does not post pull request comments, check-run summaries, or publications.
 
 `ghcr.io/living-proof-labs/livingproof:4.0.3` still ships verifier 10. The `runs/<id>/` results layout needs verifier 11 or later, until that image is rebuilt ([livingproof#261](https://github.com/Living-Proof-Labs/livingproof/issues/261)).
 
