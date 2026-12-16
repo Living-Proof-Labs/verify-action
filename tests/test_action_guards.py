@@ -1574,6 +1574,26 @@ def test_run_sh_installs_exact_versions_before_verifier_run(tmp_path):
     ]
 
 
+def test_run_sh_packages_supports_multiline_input(tmp_path):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_PACKAGES"] = "\n  livingproof-sim-mujoco=5.1.0\n  livingproof-unitree-g1=3.0.0\n"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture)[0] == [
+        "install",
+        "livingproof-sim-mujoco=5.1.0",
+        "livingproof-unitree-g1=3.0.0",
+    ]
+
+
 @pytest.mark.parametrize("value", [None, "", "   "])
 def test_run_sh_skips_install_when_package_override_inputs_are_empty_or_whitespace(tmp_path, value):
     bin_dir, capture = _stub_livingproof_multi(tmp_path)

@@ -27,7 +27,7 @@ if [[ -n "$verifier_version" ]]; then
   install_specs+=("livingproof-verifier=${verifier_version}")
 fi
 if [[ -n "${INPUT_PACKAGES:-}" ]]; then
-  IFS=$' \t\n' read -r -a extra_packages <<<"$INPUT_PACKAGES"
+  IFS=$' \t\n' read -r -d '' -a extra_packages <<<"$INPUT_PACKAGES" || true
   for pkg_spec in "${extra_packages[@]+"${extra_packages[@]}"}"; do
     if [[ -n "$pkg_spec" ]]; then
       install_specs+=("$pkg_spec")
