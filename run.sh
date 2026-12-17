@@ -311,7 +311,9 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
         fi
       fi
     fi
-    if [[ -e "$github_output_arg" || -L "$github_output_arg" ]]; then
+    if [[ -d "$github_output_arg" ]]; then
+      mount_ro_dir "$github_output_arg"
+    elif [[ -e "$github_output_arg" || -L "$github_output_arg" ]]; then
       mount_rw_dir "$github_output_arg"
     fi
     docker_args+=(-e "GITHUB_OUTPUT=${github_output_arg}")

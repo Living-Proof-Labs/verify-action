@@ -2055,6 +2055,61 @@ def test_image_mode_preserves_existing_github_output_on_failure(tmp_path):
     assert gout.read_text(encoding="utf-8") == "keep=1\n"
 
 
+def test_image_mode_does_not_precreate_nonexistent_github_output_inside_runner_temp(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    gout = rtemp / "nonexistent-output.txt"
+    bin_dir = _stub_docker(tmp_path, run_rc=0, write_result=False)
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws)
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.2.1"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "out"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert not gout.exists()
+    mounts = _mount_targets(_docker_calls(tmp_path)[-1]["args"])
+    assert f"{gout.resolve()}:{gout.resolve()}" not in mounts
+    assert f"{rtemp.resolve()}:{rtemp.resolve()}" in mounts
+
+
+def test_image_mode_does_not_duplicate_mount_when_github_output_is_ro_workspace_dir(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    bin_dir = _stub_docker(tmp_path, run_rc=1, write_result=False)
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws)
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["GITHUB_OUTPUT"] = str(ws)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.2.1"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 1
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    mounts = _mount_targets(run_args)
+    assert mounts.count(f"{ws.resolve()}:{ws.resolve()}:ro") == 1
+    assert f"{ws.resolve()}:{ws.resolve()}" not in mounts
+    targets = [m.split(":")[1] for m in mounts]
+    assert len(targets) == len(set(targets)), f"duplicate mount targets: {mounts}"
+
+
 def test_artifact_override_inputs_are_declared():
     artifacts_block = _action_input("artifacts")
     assert "local Python wheel (.whl) paths" in artifacts_block
