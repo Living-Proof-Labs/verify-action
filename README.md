@@ -16,6 +16,8 @@ Set `image` (and optionally `image-version`) to run inside a Living Proof contai
 
 A recorded FAIL exits 0, because the run completed and its results were saved. Gate on the `verdict` output.
 
+When `livingproof verifier run` exits non-zero after writing its result, the action still sets `run_id`, `verdict`, and `run_json`, and the step still fails with the verifier's exit code. A later step can save that run with `if: ${{ !cancelled() && steps.verify.outputs.run_id != '' }}`.
+
 ```yaml
 jobs:
   verify:
