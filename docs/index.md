@@ -32,6 +32,14 @@ so callers normally leave them unset. `verifier-version` installs
 `livingproof-verifier=<version>`, and `packages` takes space-separated `NAME=VERSION`
 specs (for example `livingproof-sim-mujoco=5.1.0 livingproof-unitree-g1=3.0.0`).
 
+`artifacts` and `checksums` install verified local `.whl` files offline with
+`livingproof install --artifact … --checksums …` before running verification when set;
+they default to `""` to keep the image's versions. `artifacts` takes space-separated
+local wheel paths (for example `dist/livingproof_verifier-20.2.5-py3-none-any.whl`),
+and `checksums` takes the matching `SHA256SUMS` path. When `image` is set, those wheel
+and checksums paths are mounted read-only; validation and mixing rules remain in
+`livingproof install`.
+
 ## Simulator
 
 The optional `sim` input names a simulator. The action passes it to the verifier as

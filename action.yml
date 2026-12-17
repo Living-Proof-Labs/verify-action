@@ -84,6 +84,20 @@ inputs:
       the image versions.
     required: false
     default: ""
+  artifacts:
+    description: >-
+      Space-separated local Python wheel (.whl) paths to install offline with
+      livingproof install --artifact before running verification (for example,
+      dist/livingproof_verifier-20.2.5-py3-none-any.whl). Requires checksums;
+      empty keeps the image versions.
+    required: false
+    default: ""
+  checksums:
+    description: >-
+      Path to the SHA256SUMS file verifying every wheel in artifacts, passed to
+      livingproof install --checksums. Empty omits --checksums.
+    required: false
+    default: ""
 
 outputs:
   run_id:
@@ -116,4 +130,6 @@ runs:
         INPUT_IMAGE_VERSION: ${{ inputs.image-version }}
         INPUT_VERIFIER_VERSION: ${{ inputs.verifier-version }}
         INPUT_PACKAGES: ${{ inputs.packages }}
+        INPUT_ARTIFACTS: ${{ inputs.artifacts }}
+        INPUT_CHECKSUMS: ${{ inputs.checksums }}
       run: bash "${{ github.action_path }}/run.sh"

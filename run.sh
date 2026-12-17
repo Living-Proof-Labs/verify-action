@@ -35,6 +35,20 @@ if [[ -n "${INPUT_PACKAGES:-}" ]]; then
   done
 fi
 
+artifact_paths=()
+if [[ -n "${INPUT_ARTIFACTS:-}" ]]; then
+  IFS=$' \t\n' read -r -d '' -a raw_artifacts <<<"$INPUT_ARTIFACTS" || true
+  for artifact_path in "${raw_artifacts[@]+"${raw_artifacts[@]}"}"; do
+    if [[ -n "$artifact_path" ]]; then
+      artifact_paths+=("$artifact_path")
+    fi
+  done
+fi
+
+checksums_arg="${INPUT_CHECKSUMS:-}"
+checksums_arg="${checksums_arg#"${checksums_arg%%[![:space:]]*}"}"
+checksums_arg="${checksums_arg%"${checksums_arg##*[![:space:]]}"}"
+
 if [[ -n "${INPUT_IMAGE:-}" ]]; then
   resolved_image="${INPUT_IMAGE}"
   if [[ -n "${INPUT_IMAGE_VERSION:-}" ]]; then
@@ -128,6 +142,41 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
     fi
   fi
 
+  artifact_dirs=()
+  resolved_artifacts=()
+  for artifact_path in "${artifact_paths[@]+"${artifact_paths[@]}"}"; do
+    if [[ -e "$artifact_path" ]]; then
+      artifact_abs="$(readlink -f -- "$artifact_path")"
+      if [[ -d "$artifact_abs" ]]; then
+        artifact_dirs+=("$artifact_abs")
+      else
+        artifact_dirs+=("$(dirname -- "$artifact_abs")")
+      fi
+      resolved_artifacts+=("$artifact_abs")
+    else
+      resolved_artifacts+=("$artifact_path")
+    fi
+  done
+
+  resolved_checksums="$checksums_arg"
+  checksums_dir=""
+  if [[ -n "$resolved_checksums" && -e "$resolved_checksums" ]]; then
+    resolved_checksums="$(readlink -f -- "$resolved_checksums")"
+    if [[ -d "$resolved_checksums" ]]; then
+      checksums_dir="$resolved_checksums"
+    else
+      checksums_dir="$(dirname -- "$resolved_checksums")"
+    fi
+  fi
+
+  install_args=("${install_specs[@]+"${install_specs[@]}"}")
+  for artifact_arg in "${resolved_artifacts[@]+"${resolved_artifacts[@]}"}"; do
+    install_args+=(--artifact "$artifact_arg")
+  done
+  if [[ -n "$resolved_checksums" ]]; then
+    install_args+=(--checksums "$resolved_checksums")
+  fi
+
   mounted_ro=()
   mounted_rw=()
 
@@ -189,7 +238,7 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
 
   host_uid="$(id -u)"
   host_gid="$(id -g)"
-  if [[ ${#install_specs[@]} -gt 0 ]]; then
+  if [[ ${#install_args[@]} -gt 0 ]]; then
     docker_args=(
       run --rm
       --entrypoint bash
@@ -223,11 +272,15 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
   for ev_dir in "${evaluator_dirs[@]+"${evaluator_dirs[@]}"}"; do
     mount_ro_dir "$ev_dir"
   done
+  for art_dir in "${artifact_dirs[@]+"${artifact_dirs[@]}"}"; do
+    mount_ro_dir "$art_dir"
+  done
+  mount_ro_dir "$checksums_dir"
   mount_rw_dir "$tmp_abs"
   mount_rw_dir "$output_abs"
 
   docker_args+=(-w "$pwd_abs" "$resolved_image")
-  if [[ ${#install_specs[@]} -gt 0 ]]; then
+  if [[ ${#install_args[@]} -gt 0 ]]; then
     docker "${docker_args[@]}" -c '
       set -euo pipefail
       install_count="$1"
@@ -247,13 +300,20 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
         chown "${host_uid}:${host_gid}" "$result_file"
       fi
       exit "$rc"
-    ' _ "${#install_specs[@]}" "$host_uid" "$host_gid" "$config_arg" "$output_arg" "$result_file" "${install_specs[@]}"
+    ' _ "${#install_args[@]}" "$host_uid" "$host_gid" "$config_arg" "$output_arg" "$result_file" "${install_args[@]}"
   else
     docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"
   fi
 else
-  if [[ ${#install_specs[@]} -gt 0 ]]; then
-    livingproof install "${install_specs[@]}"
+  install_args=("${install_specs[@]+"${install_specs[@]}"}")
+  for artifact_path in "${artifact_paths[@]+"${artifact_paths[@]}"}"; do
+    install_args+=(--artifact "$artifact_path")
+  done
+  if [[ -n "$checksums_arg" ]]; then
+    install_args+=(--checksums "$checksums_arg")
+  fi
+  if [[ ${#install_args[@]} -gt 0 ]]; then
+    livingproof install "${install_args[@]}"
   fi
   livingproof verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"
 fi
