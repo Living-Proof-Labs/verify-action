@@ -129,6 +129,164 @@ jobs:
           assert provenance["verifier_version"] == "20.2.5", provenance
           assert provenance["image"]["version"] == "17.0.15", provenance
           PYTHON
+      - name: Prepare a verified local candidate wheel fixture
+        id: local-wheel
+        run: |
+          wheel_dir="${{ runner.temp }}/local-wheels"
+          python3 - "$wheel_dir" <<'PYTHON'
+          import base64
+          import hashlib
+          import json
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          out_dir = Path(sys.argv[1])
+          out_dir.mkdir(parents=True, exist_ok=True)
+          name = "livingproof_local_candidate"
+          version = "0.1.0"
+          wheel_name = f"{name}-{version}-py3-none-any.whl"
+          dist_info = f"{name}-{version}.dist-info"
+          metadata = (
+              f"Metadata-Version: 2.1\n"
+              f"Name: {name.replace('_', '-')}\n"
+              f"Version: {version}\n"
+          ).encode("utf-8")
+          wheel_meta = (
+              "Wheel-Version: 1.0\n"
+              "Generator: verify-action-ci\n"
+              "Root-Is-Purelib: true\n"
+              "Tag: py3-none-any\n"
+          ).encode("utf-8")
+          main_py = '''import argparse
+          import hashlib
+          import json
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="none"/></svg>'
+          parser = argparse.ArgumentParser()
+          parser.add_argument("manifest", type=Path)
+          parser.add_argument("--out", type=Path, required=True)
+          args = parser.parse_args()
+          stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+          doc = {
+              "format": "livingproof-evaluator-result/2.0.0",
+              "evaluator": {
+                  "id": "local-candidate-evaluator",
+                  "version": "0.1.0",
+                  "execution": "deterministic",
+                  "display_name": "Local candidate evaluator",
+                  "publisher": "verify-action-ci",
+                  "icon": ICON,
+              },
+              "inputs": [
+                  {
+                      "role": "evidence-manifest",
+                      "uri": args.manifest.name,
+                      "sha256": hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
+                  }
+              ],
+              "timestamps": {"started_at": stamp, "completed_at": stamp},
+              "descriptor": {
+                  "title": "Local candidate evaluator",
+                  "purpose": "CI fixture proving a locally installed wheel ran inside the container.",
+                  "version": "0.1.0",
+                  "tier": "verdict",
+                  "kind": "Test fixture",
+                  "icon": ICON,
+                  "icon_accessible_name": "Local candidate evaluator",
+                  "success_copy": "Installed local candidate wheel executed.",
+              },
+              "scenario": {"verdict": "PASS", "summary": "Installed local candidate wheel executed."},
+          }
+          args.out.parent.mkdir(parents=True, exist_ok=True)
+          args.out.write_text(json.dumps(doc), encoding="utf-8")
+          '''.encode("utf-8")
+
+          def record_line(path: str, data: bytes) -> str:
+              digest = (
+                  base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+                  .rstrip(b"=")
+                  .decode("ascii")
+              )
+              return f"{path},sha256={digest},{len(data)}"
+
+          files = {
+              f"{name}/__init__.py": b"# local candidate fixture\n",
+              f"{name}/__main__.py": main_py,
+              f"{dist_info}/METADATA": metadata,
+              f"{dist_info}/WHEEL": wheel_meta,
+          }
+          files[f"{dist_info}/RECORD"] = "\n".join(
+              [record_line(p, d) for p, d in files.items()] + [f"{dist_info}/RECORD,,"]
+          ).encode("utf-8")
+
+          wheel_path = out_dir / wheel_name
+          with zipfile.ZipFile(wheel_path, "w") as zf:
+              for path, data in files.items():
+                  zf.writestr(path, data)
+
+          digest = hashlib.sha256(wheel_path.read_bytes()).hexdigest()
+          (out_dir / "SHA256SUMS").write_text(f"{digest}  {wheel_name}\n", encoding="utf-8")
+          (out_dir / "config.json").write_text(
+              json.dumps(
+                  {
+                      "format": "livingproof-verifier-config/2.0.0",
+                      "trial": {"name": "verify-action-local-artifact-fixture"},
+                      "evaluators": [
+                          {
+                              "format": "livingproof-evaluator-implementation/2",
+                              "id": "local-candidate-evaluator",
+                              "grading": "none",
+                              "entrypoint": {"module": name},
+                              "arguments": ["{evidence_manifest}", "--out", "{result}"],
+                              "exit_codes": {"0": "result", "2": "refused"},
+                              "result": "livingproof-evaluator-result/2.0.0",
+                          }
+                      ],
+                  },
+                  indent=2,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          PYTHON
+          echo "wheel=${wheel_dir}/livingproof_local_candidate-0.1.0-py3-none-any.whl" >> "$GITHUB_OUTPUT"
+          echo "checksums=${wheel_dir}/SHA256SUMS" >> "$GITHUB_OUTPUT"
+          echo "config=${wheel_dir}/config.json" >> "$GITHUB_OUTPUT"
+      - name: Exercise the action with local wheel artifacts in the container image
+        id: exercise-artifacts
+        uses: ./
+        with:
+          image: ghcr.io/living-proof-labs/livingproof
+          image-version: 17.0.15
+          artifacts: ${{ steps.local-wheel.outputs.wheel }}
+          checksums: ${{ steps.local-wheel.outputs.checksums }}
+          config: ${{ steps.local-wheel.outputs.config }}
+          output: results/container-artifact
+          robot: mock
+          sim: mock
+      - name: Require the local artifact run to pass with image provenance
+        env:
+          VERDICT: ${{ steps.exercise-artifacts.outputs.verdict }}
+          RUN_ID: ${{ steps.exercise-artifacts.outputs.run_id }}
+          RUN_JSON: ${{ steps.exercise-artifacts.outputs.run_json }}
+        run: |
+          test "$VERDICT" = PASS
+          test -n "$RUN_ID"
+          test -f "$RUN_JSON"
+          python3 - "$RUN_JSON" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert doc["verdict"] == "PASS", doc
+          assert doc["provenance"]["image"]["version"] == "17.0.15", doc
+          assert doc["evaluators"][0]["id"] == "local-candidate-evaluator", doc
+          assert doc["evaluators"][0]["version"] == "0.1.0", doc
+          PYTHON
   manual:
     if: github.event.action != 'closed'
     permissions:

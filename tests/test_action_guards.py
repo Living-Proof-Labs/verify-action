@@ -92,6 +92,8 @@ def _base_env(tmp_path: Path) -> dict[str, str]:
         "INPUT_IMAGE_VERSION",
         "INPUT_VERIFIER_VERSION",
         "INPUT_PACKAGES",
+        "INPUT_ARTIFACTS",
+        "INPUT_CHECKSUMS",
     ):
         env.pop(name, None)
     env["RUNNER_TEMP"] = str(tmp_path)
@@ -703,6 +705,10 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "verifier-version: 20.2.5" in image_job
     assert "packages: livingproof-evaluator=4.3.13" in image_job
     assert 'provenance["verifier_version"] == "20.2.5"' in image_job
+    assert "id: exercise-artifacts" in image_job
+    assert "artifacts: ${{ steps.local-wheel.outputs.wheel }}" in image_job
+    assert "checksums: ${{ steps.local-wheel.outputs.checksums }}" in image_job
+    assert 'doc["evaluators"][0]["id"] == "local-candidate-evaluator"' in image_job
     gate = _job(text, "verification-gate")
     assert "exercise-image" in gate
 
@@ -1728,3 +1734,308 @@ def test_image_mode_with_package_overrides_propagates_failure(tmp_path):
     )
     assert completed.returncode == 1
     assert not gout.exists()
+
+
+def test_artifact_override_inputs_are_declared():
+    artifacts_block = _action_input("artifacts")
+    assert "local Python wheel (.whl) paths" in artifacts_block
+    assert "livingproof install --artifact" in artifacts_block
+    assert "Requires checksums" in artifacts_block
+    assert "required: false" in artifacts_block
+    assert re.search(r'(?m)^    default: ""$', artifacts_block)
+
+    checksums_block = _action_input("checksums")
+    assert "SHA256SUMS" in checksums_block
+    assert "livingproof install --checksums" in checksums_block
+    assert "required: false" in checksums_block
+    assert re.search(r'(?m)^    default: ""$', checksums_block)
+
+    action_text = ACTION.read_text(encoding="utf-8")
+    assert "INPUT_ARTIFACTS: ${{ inputs.artifacts }}" in action_text
+    assert "INPUT_CHECKSUMS: ${{ inputs.checksums }}" in action_text
+
+
+def test_readme_and_docs_describe_artifact_and_checksums_inputs():
+    for path in (README, ROOT / "docs" / "index.md"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert "`artifacts` and `checksums`" in text, path
+        assert "livingproof install --artifact … --checksums …" in text, path
+        assert "SHA256SUMS" in text, path
+        assert "mounted read-only" in text, path
+
+
+def test_run_sh_passes_artifacts_and_checksums_on_host_path(tmp_path):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    whl_a = dist / "pkg_a-1.0.0-py3-none-any.whl"
+    whl_b = dist / "pkg_b-2.0.0-py3-none-any.whl"
+    sums_dir = tmp_path / "checksums dir"
+    sums_dir.mkdir()
+    sums = sums_dir / "SHA256SUMS"
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_ARTIFACTS"] = f"{whl_a} {whl_b}"
+    env["INPUT_CHECKSUMS"] = f"  {sums}  "
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture) == [
+        [
+            "install",
+            "--artifact",
+            str(whl_a),
+            "--artifact",
+            str(whl_b),
+            "--checksums",
+            str(sums),
+        ],
+        [
+            "verifier",
+            "run",
+            "--config",
+            str(config),
+            "--output",
+            str(output),
+        ],
+    ]
+
+
+def test_run_sh_artifacts_supports_multiline_and_does_not_glob_expand(tmp_path):
+    (tmp_path / "a.whl").write_text("x", encoding="utf-8")
+    (tmp_path / "b.whl").write_text("y", encoding="utf-8")
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    env["INPUT_ARTIFACTS"] = "\n  *.whl\n  dist/other.whl\n"
+    env["INPUT_CHECKSUMS"] = "dist/SHA256SUMS"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture)[0] == [
+        "install",
+        "--artifact",
+        "*.whl",
+        "--artifact",
+        "dist/other.whl",
+        "--checksums",
+        "dist/SHA256SUMS",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("inputs", "expected_install"),
+    [
+        (
+            {"INPUT_ARTIFACTS": "dist/a.whl"},
+            ["install", "--artifact", "dist/a.whl"],
+        ),
+        (
+            {"INPUT_CHECKSUMS": "dist/SHA256SUMS"},
+            ["install", "--checksums", "dist/SHA256SUMS"],
+        ),
+        (
+            {
+                "INPUT_VERIFIER_VERSION": "20.2.5",
+                "INPUT_PACKAGES": "livingproof-sim-mujoco=5.1.0",
+                "INPUT_ARTIFACTS": "dist/a.whl",
+                "INPUT_CHECKSUMS": "dist/SHA256SUMS",
+            },
+            [
+                "install",
+                "livingproof-verifier=20.2.5",
+                "livingproof-sim-mujoco=5.1.0",
+                "--artifact",
+                "dist/a.whl",
+                "--checksums",
+                "dist/SHA256SUMS",
+            ],
+        ),
+    ],
+)
+def test_run_sh_forwards_partial_or_mixed_install_inputs_to_livingproof(
+    tmp_path, inputs, expected_install
+):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path, install_rc=2)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(tmp_path / "results")
+    env.update(inputs)
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 2
+    assert _lp_calls(capture) == [expected_install]
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "\n  \n"])
+def test_run_sh_skips_install_when_artifact_inputs_are_empty_or_whitespace(tmp_path, value):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    output = tmp_path / "results"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(output)
+    if value is not None:
+        env["INPUT_ARTIFACTS"] = value
+        env["INPUT_CHECKSUMS"] = value
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    assert _lp_calls(capture) == [
+        ["verifier", "run", "--config", str(config), "--output", str(output)],
+    ]
+
+
+def test_image_mode_with_artifacts_and_checksums_mounts_ro_resolves_symlinks_and_passes_args(
+    tmp_path,
+):
+    ws_real = tmp_path / "real ws"
+    ws_real.mkdir()
+    ws_link = tmp_path / "ws-link"
+    ws_link.symlink_to(ws_real)
+    config = ws_real / "config.json"
+    config.write_text("{}", encoding="utf-8")
+
+    ext_dist = tmp_path / "ext dist"
+    ext_dist.mkdir()
+    real_wheel = ext_dist / "pkg_a-1.0.0-py3-none-any.whl"
+    real_wheel.write_text("wheel", encoding="utf-8")
+    wheel_link = ws_real / "wheel-link.whl"
+    wheel_link.symlink_to(real_wheel)
+
+    local_wheel = ws_real / "local.whl"
+    local_wheel.write_text("local", encoding="utf-8")
+
+    sums_dir = tmp_path / "ext sums"
+    sums_dir.mkdir()
+    real_sums = sums_dir / "SHA256SUMS"
+    real_sums.write_text("abc  pkg_a-1.0.0-py3-none-any.whl\n", encoding="utf-8")
+
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    digest = "sha256:" + "ab" * 32
+    bin_dir = _stub_docker(
+        tmp_path,
+        repo_digests=[f"ghcr.io/living-proof-labs/livingproof@{digest}"],
+        cached=True,
+    )
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws_link)
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof"
+    env["INPUT_IMAGE_VERSION"] = "17.0.15"
+    env["INPUT_ARTIFACTS"] = f"{ws_link / 'wheel-link.whl'} local.whl"
+    env["INPUT_CHECKSUMS"] = str(real_sums)
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "results/container-artifact"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws_link
+    )
+    assert completed.returncode == 0, completed.stderr
+
+    calls = _docker_calls(tmp_path)
+    assert [c["args"][0] for c in calls] == ["image", "image", "run"]
+    run_args = calls[2]["args"]
+    assert "--entrypoint" in run_args and run_args[run_args.index("--entrypoint") + 1] == "bash"
+    assert "--user" not in run_args
+
+    mounts = _mount_targets(run_args)
+    assert f"{ws_real.resolve()}:{ws_real.resolve()}:ro" in mounts
+    assert f"{ext_dist.resolve()}:{ext_dist.resolve()}:ro" in mounts
+    assert f"{sums_dir.resolve()}:{sums_dir.resolve()}:ro" in mounts
+    assert f"{rtemp.resolve()}:{rtemp.resolve()}" in mounts
+    targets = [m.split(":")[1] for m in mounts]
+    assert len(targets) == len(set(targets)), f"duplicate mount targets: {mounts}"
+
+    image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
+    tail = run_args[image_idx + 1 :]
+    assert tail[0] == "-c"
+    assert tail[2:9] == [
+        "_",
+        "6",
+        str(os.getuid()),
+        str(os.getgid()),
+        str(config.resolve()),
+        str((ws_real / "results" / "container-artifact").resolve()),
+        str((rtemp / "livingproof-verifier-result.env").resolve()),
+    ]
+    assert tail[9:] == [
+        "--artifact",
+        str(real_wheel.resolve()),
+        "--artifact",
+        str(local_wheel.resolve()),
+        "--checksums",
+        str(real_sums.resolve()),
+    ]
+    assert gout.read_text(encoding="utf-8").splitlines() == [
+        "run_json=/tmp/run.json",
+        "run_id=0123",
+        "verdict=PASS",
+    ]
+
+
+def test_image_mode_with_artifacts_in_runner_temp_and_missing_path_does_not_duplicate_mounts(
+    tmp_path,
+):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    wheel = rtemp / "pkg-1.0.0-py3-none-any.whl"
+    wheel.write_text("wheel", encoding="utf-8")
+    bin_dir = _stub_docker(tmp_path, run_rc=2, write_result=False)
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws)
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    env["INPUT_ARTIFACTS"] = f"{wheel} missing/other.whl"
+    env["INPUT_CHECKSUMS"] = str(rtemp / "SHA256SUMS")
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "out"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 2
+    assert not gout.exists()
+
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    mounts = _mount_targets(run_args)
+    assert f"{rtemp.resolve()}:{rtemp.resolve()}" in mounts
+    assert f"{rtemp.resolve()}:{rtemp.resolve()}:ro" not in mounts
+    targets = [m.split(":")[1] for m in mounts]
+    assert len(targets) == len(set(targets)), f"duplicate mount targets: {mounts}"
+
+    image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
+    tail = run_args[image_idx + 1 :]
+    assert tail[9:] == [
+        "--artifact",
+        str(wheel.resolve()),
+        "--artifact",
+        "missing/other.whl",
+        "--checksums",
+        str(rtemp / "SHA256SUMS"),
+    ]
