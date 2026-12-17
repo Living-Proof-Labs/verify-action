@@ -617,6 +617,8 @@ def test_verifier_floor_is_at_least_the_first_release_with_sim():
     assert _release(match.group(1)) >= (11, 3, 0)
     assert "livingproof-verifier" not in data.get("tool", {}).get("uv", {}).get("sources", {})
     assert _release(importlib.metadata.version("livingproof-verifier")) >= (11, 3, 0)
+    assert _release(match.group(1)) >= (20, 10, 0)
+    assert _release(importlib.metadata.version("livingproof-verifier")) >= (20, 10, 0)
 
 
 def test_evaluator_ships_all_mock_descriptors():
@@ -698,15 +700,15 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "setup-uv" not in image_job
     assert "setup-task" not in image_job
     assert "image: ghcr.io/living-proof-labs/livingproof" in image_job
-    assert "image-version: 17.2.0" in image_job
+    assert "image-version: 17.2.1" in image_job
     assert "config: fixtures/container-config.json" in image_job
     assert "output: results/container" in image_job
     assert 'provenance["image"]' in image_job
     assert '"installed_packages" not in provenance' in image_job
     assert "id: exercise-install" in image_job
-    assert "verifier-version: 20.9.0" in image_job
+    assert "verifier-version: 20.10.0" in image_job
     assert "packages: livingproof-evaluator=4.4.2" in image_job
-    assert 'provenance["verifier_version"] == "20.9.0"' in image_job
+    assert 'provenance["verifier_version"] == "20.10.0"' in image_job
     assert 'provenance["installed_packages"]' in image_job
     assert "id: exercise-artifacts" in image_job
     assert "artifacts: ${{ steps.local-wheel.outputs.wheel }}" in image_job
@@ -1111,10 +1113,25 @@ if args[:1] == ["pull"]:
     state_file.write_text("pulled", encoding="utf-8")
     sys.exit(0)
 if args[:1] == ["run"]:
-    if {write_result!r}:
-        rfile = os.environ.get("LIVINGPROOF_VERIFIER_RESULT_FILE")
-        if rfile:
-            Path(rfile).write_text("run_json=/tmp/run.json\\nrun_id=0123\\nverdict=PASS\\n", encoding="utf-8")
+    gout_env = None
+    i = 1
+    while i < len(args):
+        if args[i] == "-e" and i + 1 < len(args):
+            key, _, val = args[i + 1].partition("=")
+            if key == "LIVINGPROOF_VERIFIER_RESULT_FILE":
+                raise SystemExit("LIVINGPROOF_VERIFIER_RESULT_FILE must not be forwarded")
+            if key == "GITHUB_OUTPUT":
+                gout_env = val
+            i += 2
+        elif args[i] in ("--entrypoint", "--user", "-v", "-w"):
+            i += 2
+        elif args[i] == "-c":
+            break
+        else:
+            i += 1
+    if {write_result!r} and gout_env:
+        with Path(gout_env).open("a", encoding="utf-8") as handle:
+            handle.write("run_json=/tmp/run.json\\nrun_id=0123\\nverdict=PASS\\n")
     sys.exit({run_rc!r})
 sys.exit(2)
 """
@@ -1725,6 +1742,8 @@ def test_image_mode_with_package_overrides_installs_runs_and_chowns_in_one_conta
     env_flags = [run_args[i + 1] for i, a in enumerate(run_args) if a == "-e"]
     installed_json = rtemp.resolve() / "livingproof-installed-packages.json"
     assert f"LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES={installed_json}" in env_flags
+    assert f"GITHUB_OUTPUT={gout.resolve()}" in env_flags
+    assert not any(flag.startswith("LIVINGPROOF_VERIFIER_RESULT_FILE=") for flag in env_flags)
     image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
     tail = run_args[image_idx + 1 :]
     assert tail[0] == "-c"
@@ -1734,17 +1753,17 @@ def test_image_mode_with_package_overrides_installs_runs_and_chowns_in_one_conta
     assert 'livingproof verifier run --config "$config_arg" --output "$output_arg"' in tail[1]
     assert 'chown -R "${host_uid}:${host_gid}" "$output_arg"' in tail[1]
     assert 'chown "${host_uid}:${host_gid}" "$installed_packages_file"' in tail[1]
-    assert tail[2:10] == [
+    assert 'chown "${host_uid}:${host_gid}" "${GITHUB_OUTPUT}"' in tail[1]
+    assert tail[2:9] == [
         "_",
         "2",
         str(os.getuid()),
         str(os.getgid()),
         str(config.resolve()),
         str((ws / "results" / "container-install").resolve()),
-        str((rtemp / "livingproof-verifier-result.env").resolve()),
         str(installed_json),
     ]
-    assert tail[10:] == ["livingproof-verifier=20.2.5", "livingproof-evaluator=4.3.13"]
+    assert tail[9:] == ["livingproof-verifier=20.2.5", "livingproof-evaluator=4.3.13"]
     assert gout.read_text(encoding="utf-8").splitlines() == [
         "run_json=/tmp/run.json",
         "run_id=0123",
@@ -1791,8 +1810,9 @@ def test_host_verifier_failure_still_writes_outputs_and_keeps_its_exit_code(tmp_
         tmp_path,
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
+        'if [ -n "${LIVINGPROOF_VERIFIER_RESULT_FILE:-}" ]; then exit 98; fi\n'
         "printf 'run_json=/tmp/run.json\\nrun_id=0456\\nverdict=FAIL\\n' "
-        '> "$LIVINGPROOF_VERIFIER_RESULT_FILE"\n'
+        '>> "$GITHUB_OUTPUT"\n'
         "exit 3\n",
     )
     (tmp_path / "config.json").write_text("{}", encoding="utf-8")
@@ -1831,21 +1851,108 @@ def test_image_verifier_failure_still_writes_outputs_and_keeps_its_exit_code(
     )
     assert completed.returncode == 4
     assert _outputs(gout) == {"run_json": "/tmp/run.json", "run_id": "0123", "verdict": "PASS"}
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    env_flags = [run_args[i + 1] for i, a in enumerate(run_args) if a == "-e"]
+    assert f"GITHUB_OUTPUT={gout.resolve()}" in env_flags
 
 
-def test_verifier_success_without_a_result_file_still_fails(tmp_path):
-    bin_dir = _failing_host_cli(tmp_path, "#!/bin/sh\nexit 0\n")
-    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
-    gout = tmp_path / "github-output.txt"
+def test_run_sh_removes_write_outputs_and_result_file_handling():
+    run_text = RUN_SH.read_text(encoding="utf-8")
+    assert "write_outputs" not in run_text
+    assert "LIVINGPROOF_VERIFIER_RESULT_FILE" not in run_text
+    assert "livingproof-verifier-result.env" not in run_text
+    assert "trap " not in run_text
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["existing", "new"])
+def test_image_mode_mounts_github_output_inside_ro_workspace_as_single_file(tmp_path, exists):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    gout = ws / "github-output.txt"
+    if exists:
+        gout.write_text("", encoding="utf-8")
+    bin_dir = _stub_docker(tmp_path)
     env = _base_env(tmp_path)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws)
+    env["RUNNER_TEMP"] = str(rtemp)
     env["GITHUB_OUTPUT"] = str(gout)
-    env["INPUT_CONFIG"] = str(tmp_path / "config.json")
-    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.2.0"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = str(rtemp / "out")
 
-    completed = _run_action(tmp_path, env)
-    assert completed.returncode == 1
-    assert not gout.exists()
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 0, completed.stderr
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    mounts = _mount_targets(run_args)
+    assert f"{ws.resolve()}:{ws.resolve()}:ro" in mounts
+    assert f"{gout.resolve()}:{gout.resolve()}" in mounts
+    targets = [m.split(":")[1] for m in mounts]
+    assert len(targets) == len(set(targets)), f"duplicate mount targets: {mounts}"
+    assert _outputs(gout) == {"run_json": "/tmp/run.json", "run_id": "0123", "verdict": "PASS"}
+
+
+def test_image_mode_inside_runner_temp_reuses_mount_and_omits_whitespace_github_output(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    cmd_dir = rtemp / "_runner_file_commands"
+    cmd_dir.mkdir(parents=True)
+    gout = cmd_dir / "set_output_abc"
+    gout.write_text("", encoding="utf-8")
+    bin_dir = _stub_docker(tmp_path)
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_WORKSPACE"] = str(ws)
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.2.0"
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = str(ws / "results")
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 0, completed.stderr
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    mounts = _mount_targets(run_args)
+    assert f"{gout.resolve()}:{gout.resolve()}" not in mounts
+    assert f"{cmd_dir.resolve()}:{cmd_dir.resolve()}" not in mounts
+    assert f"{rtemp.resolve()}:{rtemp.resolve()}" in mounts
+    assert _outputs(gout) == {"run_json": "/tmp/run.json", "run_id": "0123", "verdict": "PASS"}
+
+    ws_blank = tmp_path / "ws-blank"
+    ws_blank.mkdir()
+    (ws_blank / "config.json").write_text("{}", encoding="utf-8")
+    blank_tmp = tmp_path / "blank"
+    blank_tmp.mkdir()
+    blank_bin = _stub_docker(blank_tmp)
+    blank_env = _base_env(blank_tmp)
+    blank_env["PATH"] = f"{blank_bin}{os.pathsep}{blank_env.get('PATH', '')}"
+    blank_env["GITHUB_WORKSPACE"] = str(ws_blank)
+    blank_env["GITHUB_OUTPUT"] = "   "
+    blank_env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.2.0"
+    blank_env["INPUT_CONFIG"] = "config.json"
+    blank_env["INPUT_OUTPUT"] = "results"
+
+    completed_blank = subprocess.run(
+        ["bash", str(RUN_SH)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=blank_env,
+        cwd=ws_blank,
+    )
+    assert completed_blank.returncode == 0, completed_blank.stderr
+    blank_args = _docker_calls(tmp_path / "blank")[-1]["args"]
+    blank_envs = [blank_args[i + 1] for i, a in enumerate(blank_args) if a == "-e"]
+    assert not any(flag.startswith("GITHUB_OUTPUT=") for flag in blank_envs)
 
 
 def test_artifact_override_inputs_are_declared():
@@ -2088,17 +2195,16 @@ def test_image_mode_with_artifacts_and_checksums_mounts_ro_resolves_symlinks_and
     image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
     tail = run_args[image_idx + 1 :]
     assert tail[0] == "-c"
-    assert tail[2:10] == [
+    assert tail[2:9] == [
         "_",
         "6",
         str(os.getuid()),
         str(os.getgid()),
         str(config.resolve()),
         str((ws_real / "results" / "container-artifact").resolve()),
-        str((rtemp / "livingproof-verifier-result.env").resolve()),
         str(installed_json),
     ]
-    assert tail[10:] == [
+    assert tail[9:] == [
         "--artifact",
         str(real_wheel.resolve()),
         "--artifact",
@@ -2151,7 +2257,7 @@ def test_image_mode_with_artifacts_in_runner_temp_and_missing_path_does_not_dupl
 
     image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
     tail = run_args[image_idx + 1 :]
-    assert tail[10:] == [
+    assert tail[9:] == [
         "--artifact",
         str(wheel.resolve()),
         "--artifact",
@@ -2339,7 +2445,9 @@ Path({str(seen_env)!r}).write_text(json.dumps({{
 }}))
 out_dir = Path(args[args.index("--output") + 1])
 out_dir.mkdir(parents=True, exist_ok=True)
-Path(os.environ["LIVINGPROOF_VERIFIER_RESULT_FILE"]).write_text("run_json=/tmp/r.json\\nrun_id=1\\nverdict=PASS\\n")
+assert "LIVINGPROOF_VERIFIER_RESULT_FILE" not in os.environ
+with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+    handle.write("run_json=/tmp/r.json\\nrun_id=1\\nverdict=PASS\\n")
 sys.exit({verifier_rc!r})
 """,
         encoding="utf-8",
@@ -2421,5 +2529,5 @@ sys.exit(2)
         chowned_targets = {entry[-1] for entry in chowns}
         assert str(installed_json) in chowned_targets
         assert str((ws / "results").resolve()) in chowned_targets
-        assert str((rtemp / "livingproof-verifier-result.env").resolve()) in chowned_targets
+        assert str(gout.resolve()) in chowned_targets
         assert _outputs(gout) == {"run_json": "/tmp/r.json", "run_id": "1", "verdict": "PASS"}

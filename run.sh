@@ -16,10 +16,8 @@ export LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES=""
 
 tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 tmp_abs="$(cd -- "$tmp" && pwd -P)"
-result_file="${tmp_abs}/livingproof-verifier-result.env"
 installed_packages_file="${tmp_abs}/livingproof-installed-packages.json"
-export LIVINGPROOF_VERIFIER_RESULT_FILE="$result_file"
-rm -f "$result_file" "$installed_packages_file"
+rm -f "$installed_packages_file"
 
 install_specs=()
 verifier_version="${INPUT_VERIFIER_VERSION:-}"
@@ -50,24 +48,6 @@ fi
 checksums_arg="${INPUT_CHECKSUMS:-}"
 checksums_arg="${checksums_arg#"${checksums_arg%%[![:space:]]*}"}"
 checksums_arg="${checksums_arg%"${checksums_arg##*[![:space:]]}"}"
-
-# On every exit from here, including a non-zero verifier exit under set -e,
-# copy the verifier's result file to the step outputs if it exists, then exit
-# with the original code. A zero exit without a result file still fails.
-write_outputs() {
-  local rc=$?
-  trap - EXIT
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    if [[ -e "$result_file" ]]; then
-      cat "$result_file" >> "$GITHUB_OUTPUT"
-    elif [[ "$rc" -eq 0 ]]; then
-      echo "verify-action: the verifier wrote no result file at $result_file" >&2
-      rc=1
-    fi
-  fi
-  exit "$rc"
-}
-trap write_outputs EXIT
 
 if [[ -n "${INPUT_IMAGE:-}" ]]; then
   resolved_image="${INPUT_IMAGE}"
@@ -134,6 +114,22 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
   if [[ -n "$config_arg" && -e "$config_arg" ]]; then
     config_arg="$(readlink -f -- "$config_arg")"
     config_dir="$(dirname -- "$config_arg")"
+  fi
+
+  github_output_arg="${GITHUB_OUTPUT:-}"
+  github_output_arg="${github_output_arg#"${github_output_arg%%[![:space:]]*}"}"
+  github_output_arg="${github_output_arg%"${github_output_arg##*[![:space:]]}"}"
+  github_output_dir=""
+  if [[ -n "$github_output_arg" ]]; then
+    if [[ -e "$github_output_arg" ]]; then
+      github_output_arg="$(readlink -f -- "$github_output_arg")"
+      github_output_dir="$(dirname -- "$github_output_arg")"
+    else
+      github_output_parent="$(dirname -- "$github_output_arg")"
+      mkdir -p -- "$github_output_parent"
+      github_output_dir="$(cd -- "$github_output_parent" && pwd -P)"
+      github_output_arg="${github_output_dir}/$(basename -- "$github_output_arg")"
+    fi
   fi
 
   evaluator_dirs=()
@@ -282,8 +278,10 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
     -e "LIVINGPROOF_VERIFIER_COMMIT=${LIVINGPROOF_VERIFIER_COMMIT}"
     -e "LIVINGPROOF_VERIFIER_CI_RUN_URL=${LIVINGPROOF_VERIFIER_CI_RUN_URL}"
     -e "LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES=${LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES}"
-    -e "LIVINGPROOF_VERIFIER_RESULT_FILE=${LIVINGPROOF_VERIFIER_RESULT_FILE}"
   )
+  if [[ -n "$github_output_arg" ]]; then
+    docker_args+=(-e "GITHUB_OUTPUT=${github_output_arg}")
+  fi
   if [[ -n "$image_ref" ]]; then
     docker_args+=(-e "LIVINGPROOF_IMAGE_REF=${image_ref}")
   fi
@@ -300,6 +298,47 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
   mount_ro_dir "$checksums_dir"
   mount_rw_dir "$tmp_abs"
   mount_rw_dir "$output_abs"
+  if [[ -n "$github_output_arg" ]]; then
+    best_rw_len=0
+    for rw in "${mounted_rw[@]+"${mounted_rw[@]}"}"; do
+      if [[ "$github_output_dir" == "$rw" || "$github_output_dir" == "$rw"/* ]]; then
+        if [[ "${#rw}" -gt "$best_rw_len" ]]; then
+          best_rw_len="${#rw}"
+        fi
+      fi
+    done
+    best_ro_len=0
+    for ro in "${mounted_ro[@]+"${mounted_ro[@]}"}"; do
+      if [[ "$github_output_dir" == "$ro" || "$github_output_dir" == "$ro"/* ]]; then
+        if [[ "${#ro}" -gt "$best_ro_len" ]]; then
+          best_ro_len="${#ro}"
+        fi
+      fi
+    done
+    if [[ "$best_rw_len" -le "$best_ro_len" ]]; then
+      if [[ -e "$github_output_arg" ]]; then
+        if [[ ! -d "$github_output_arg" ]]; then
+          docker_args+=(-v "${github_output_arg}:${github_output_arg}")
+        else
+          mount_ro_dir "$github_output_arg"
+        fi
+      else
+        ro_exact=0
+        for ro in "${mounted_ro[@]+"${mounted_ro[@]}"}"; do
+          if [[ "$github_output_dir" == "$ro" ]]; then
+            ro_exact=1
+            break
+          fi
+        done
+        if [[ "$ro_exact" -eq 1 || "$github_output_dir" == "/" || "$github_output_dir" == "/tmp" ]]; then
+          : > "$github_output_arg"
+          docker_args+=(-v "${github_output_arg}:${github_output_arg}")
+        else
+          mount_rw_dir "$github_output_dir"
+        fi
+      fi
+    fi
+  fi
 
   docker_args+=(-w "$pwd_abs" "$resolved_image")
   if [[ ${#install_args[@]} -gt 0 ]]; then
@@ -310,9 +349,8 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
       host_gid="$3"
       config_arg="$4"
       output_arg="$5"
-      result_file="$6"
-      installed_packages_file="$7"
-      shift 7
+      installed_packages_file="$6"
+      shift 6
       rc=0
       livingproof install --json "${@:1:install_count}" > "$installed_packages_file" || rc=$?
       if [[ "$rc" -ne 0 ]]; then
@@ -323,14 +361,14 @@ if [[ -n "${INPUT_IMAGE:-}" ]]; then
       if [[ -e "$output_arg" ]]; then
         chown -R "${host_uid}:${host_gid}" "$output_arg"
       fi
-      if [[ -e "$result_file" ]]; then
-        chown "${host_uid}:${host_gid}" "$result_file"
-      fi
       if [[ -e "$installed_packages_file" ]]; then
         chown "${host_uid}:${host_gid}" "$installed_packages_file"
       fi
+      if [[ -n "${GITHUB_OUTPUT:-}" && -e "${GITHUB_OUTPUT}" && ! -d "${GITHUB_OUTPUT}" ]]; then
+        chown "${host_uid}:${host_gid}" "${GITHUB_OUTPUT}"
+      fi
       exit "$rc"
-    ' _ "${#install_args[@]}" "$host_uid" "$host_gid" "$config_arg" "$output_arg" "$result_file" "$installed_packages_file" "${install_args[@]}"
+    ' _ "${#install_args[@]}" "$host_uid" "$host_gid" "$config_arg" "$output_arg" "$installed_packages_file" "${install_args[@]}"
   else
     docker "${docker_args[@]}" verifier run --config "$config_arg" --output "$output_arg"
   fi
