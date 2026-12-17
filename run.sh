@@ -49,6 +49,24 @@ checksums_arg="${INPUT_CHECKSUMS:-}"
 checksums_arg="${checksums_arg#"${checksums_arg%%[![:space:]]*}"}"
 checksums_arg="${checksums_arg%"${checksums_arg##*[![:space:]]}"}"
 
+# On every exit from here, including a non-zero verifier exit under set -e,
+# copy the verifier's result file to the step outputs if it exists, then exit
+# with the original code. A zero exit without a result file still fails.
+write_outputs() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    if [[ -e "$result_file" ]]; then
+      cat "$result_file" >> "$GITHUB_OUTPUT"
+    elif [[ "$rc" -eq 0 ]]; then
+      echo "verify-action: the verifier wrote no result file at $result_file" >&2
+      rc=1
+    fi
+  fi
+  exit "$rc"
+}
+trap write_outputs EXIT
+
 if [[ -n "${INPUT_IMAGE:-}" ]]; then
   resolved_image="${INPUT_IMAGE}"
   if [[ -n "${INPUT_IMAGE_VERSION:-}" ]]; then
@@ -316,8 +334,4 @@ else
     livingproof install "${install_args[@]}"
   fi
   livingproof verifier run --config "$INPUT_CONFIG" --output "$INPUT_OUTPUT"
-fi
-
-if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  cat "$result_file" >> "$GITHUB_OUTPUT"
 fi

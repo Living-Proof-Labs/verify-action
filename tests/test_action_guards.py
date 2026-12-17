@@ -1736,6 +1736,81 @@ def test_image_mode_with_package_overrides_propagates_failure(tmp_path):
     assert not gout.exists()
 
 
+def _outputs(gout: Path) -> dict[str, str]:
+    return dict(line.split("=", 1) for line in gout.read_text(encoding="utf-8").splitlines())
+
+
+def _failing_host_cli(tmp_path: Path, script: str) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "livingproof").write_text(script, encoding="utf-8")
+    (bin_dir / "livingproof").chmod(0o755)
+    return bin_dir
+
+
+@pytest.mark.parametrize("packages", ["", "livingproof-evaluator=4.3.13"])
+def test_host_verifier_failure_still_writes_outputs_and_keeps_its_exit_code(tmp_path, packages):
+    bin_dir = _failing_host_cli(
+        tmp_path,
+        "#!/bin/sh\n"
+        'if [ "$1" = install ]; then exit 0; fi\n'
+        "printf 'run_json=/tmp/run.json\\nrun_id=0456\\nverdict=FAIL\\n' "
+        '> "$LIVINGPROOF_VERIFIER_RESULT_FILE"\n'
+        "exit 3\n",
+    )
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_CONFIG"] = str(tmp_path / "config.json")
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+    env["INPUT_PACKAGES"] = packages
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 3
+    assert _outputs(gout) == {"run_json": "/tmp/run.json", "run_id": "0456", "verdict": "FAIL"}
+
+
+@pytest.mark.parametrize("verifier_version", ["", "20.2.5"])
+def test_image_verifier_failure_still_writes_outputs_and_keeps_its_exit_code(
+    tmp_path, verifier_version
+):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    bin_dir = _stub_docker(tmp_path, run_rc=4, write_result=True)
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    env["INPUT_VERIFIER_VERSION"] = verifier_version
+    env["INPUT_CONFIG"] = "config.json"
+    env["INPUT_OUTPUT"] = "out"
+
+    completed = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=env, cwd=ws
+    )
+    assert completed.returncode == 4
+    assert _outputs(gout) == {"run_json": "/tmp/run.json", "run_id": "0123", "verdict": "PASS"}
+
+
+def test_verifier_success_without_a_result_file_still_fails(tmp_path):
+    bin_dir = _failing_host_cli(tmp_path, "#!/bin/sh\nexit 0\n")
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    gout = tmp_path / "github-output.txt"
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["GITHUB_OUTPUT"] = str(gout)
+    env["INPUT_CONFIG"] = str(tmp_path / "config.json")
+    env["INPUT_OUTPUT"] = str(tmp_path / "out")
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 1
+    assert not gout.exists()
+
+
 def test_artifact_override_inputs_are_declared():
     artifacts_block = _action_input("artifacts")
     assert "local Python wheel (.whl) paths" in artifacts_block
