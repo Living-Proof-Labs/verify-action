@@ -108,12 +108,20 @@ def test_manual_and_pr_preview_workflows_share_one_immutable_publisher_pin() -> 
     release_text = (WORKFLOWS / "release.yml").read_text()
     assert _manual_publisher_pin(release_text, "build-manual") == pin
     assert _manual_publisher_pin(release_text, "publish-pr-previews") == pin
+    assert _manual_publisher_pin(release_text, "deploy-pages") == pin
+    assert "artifact-name: github-pages-${{ github.run_attempt }}" in release_text
+    assert "artifact_name: github-pages-${{ github.run_attempt }}" in release_text
     assert "upload-pages-artifact@" not in release_text
+    assert not re.search(r"uses:\s+actions/deploy-pages@", release_text)
     assert "steps.assemble.outputs.published == 'true'" in release_text
 
     previews_text = (WORKFLOWS / "manual-previews.yml").read_text()
     assert _manual_publisher_pin(previews_text, "resolve-latest-release") == pin
     assert _manual_publisher_pin(previews_text, "publish-pr-previews") == pin
+    assert _manual_publisher_pin(previews_text, "deploy-pages") == pin
+    assert "artifact-name: github-pages-${{ github.run_attempt }}" in previews_text
+    assert "artifact_name: github-pages-${{ github.run_attempt }}" in previews_text
     assert "allow-missing-release-bundle: 'true'" in previews_text
     assert "upload-pages-artifact@" not in previews_text
+    assert not re.search(r"uses:\s+actions/deploy-pages@", previews_text)
     assert "steps.assemble.outputs.published == 'true'" in previews_text
