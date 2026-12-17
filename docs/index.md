@@ -18,7 +18,9 @@ verdict immediately. No report generation or publication.
 - When `livingproof verifier run` exits non-zero after writing its result, the action
   still sets `run_id`, `verdict`, and `run_json`, and the step still fails with the
   verifier's exit code. A later step can save that run with
-  `if: ${{ !cancelled() && steps.verify.outputs.run_id != '' }}`.
+  `if: ${{ !cancelled() && steps.verify.outputs.run_id != '' }}`. Writing `run_id`,
+  `verdict`, and `run_json` to `GITHUB_OUTPUT` is handled directly by
+  `livingproof-verifier` 20.10.0 or later.
 
 ## Container image
 
@@ -26,9 +28,10 @@ verdict immediately. No report generation or publication.
 example, `ghcr.io/living-proof-labs/livingproof`). Empty runs `livingproof` from
 `PATH`. `image-version` is an optional tag for `image` when `image` is set without a
 tag or digest (for example, `17.0.15`). When `image` is set, the action mounts the
-workspace and `output` folder, resolves the image digest into `LIVINGPROOF_IMAGE_REF`
-when available so `run.json` records `provenance.image`, and runs
-`livingproof verifier run` inside that container.
+workspace, `output` folder, and `GITHUB_OUTPUT` (passing `GITHUB_OUTPUT` through so
+`livingproof-verifier` 20.10.0 or later writes step outputs directly), resolves the
+image digest into `LIVINGPROOF_IMAGE_REF` when available so `run.json` records
+`provenance.image`, and runs `livingproof verifier run` inside that container.
 
 `verifier-version` and `packages` install exact package versions with `livingproof install`
 before running verification when set; they default to `""` to keep the image's versions,

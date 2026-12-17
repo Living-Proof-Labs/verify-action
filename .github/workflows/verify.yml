@@ -75,7 +75,7 @@ jobs:
         uses: ./
         with:
           image: ghcr.io/living-proof-labs/livingproof
-          image-version: 17.2.0
+          image-version: 17.2.1
           config: fixtures/container-config.json
           output: results/container
           robot: mock
@@ -98,7 +98,7 @@ jobs:
           doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           provenance = doc["provenance"]
           image = provenance["image"]
-          assert image["version"] == "17.2.0", image
+          assert image["version"] == "17.2.1", image
           assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"]), image
           assert image["ref"].endswith("@" + image["digest"]), image
           assert provenance["robot"]["name"] == "mock", provenance
@@ -112,8 +112,8 @@ jobs:
         uses: ./
         with:
           image: ghcr.io/living-proof-labs/livingproof
-          image-version: 17.2.0
-          verifier-version: 20.9.0
+          image-version: 17.2.1
+          verifier-version: 20.10.0
           packages: livingproof-evaluator=4.4.2
           config: fixtures/container-config.json
           output: results/container-install
@@ -137,13 +137,13 @@ jobs:
 
           doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           provenance = doc["provenance"]
-          assert provenance["verifier_version"] == "20.9.0", provenance
-          assert provenance["image"]["version"] == "17.2.0", provenance
+          assert provenance["verifier_version"] == "20.10.0", provenance
+          assert provenance["image"]["version"] == "17.2.1", provenance
           installed = provenance["installed_packages"]
           by_name = {entry["name"]: entry for entry in installed}
           assert set(by_name) == {"livingproof-verifier", "livingproof-evaluator"}, installed
           for pkg, ver, wheel in (
-              ("livingproof-verifier", "20.9.0", "livingproof_verifier-20.9.0-py3-none-any.whl"),
+              ("livingproof-verifier", "20.10.0", "livingproof_verifier-20.10.0-py3-none-any.whl"),
               ("livingproof-evaluator", "4.4.2", "livingproof_evaluator-4.4.2-py3-none-any.whl"),
           ):
               entry = by_name[pkg]
@@ -172,8 +172,8 @@ jobs:
 
           out_dir = Path(sys.argv[1])
           out_dir.mkdir(parents=True, exist_ok=True)
-          verifier_wheel = "livingproof_verifier-20.9.0-py3-none-any.whl"
-          verifier_base = "https://github.com/Living-Proof-Labs/livingproof-verifier/releases/download/v20.9.0"
+          verifier_wheel = "livingproof_verifier-20.10.0-py3-none-any.whl"
+          verifier_base = "https://github.com/Living-Proof-Labs/livingproof-verifier/releases/download/v20.10.0"
           with urlopen(f"{verifier_base}/SHA256SUMS", timeout=30) as resp:
               upstream_sums = resp.read().decode("utf-8")
           verifier_expected = next(
@@ -299,7 +299,7 @@ jobs:
               encoding="utf-8",
           )
           PYTHON
-          echo "wheel=${wheel_dir}/livingproof_verifier-20.9.0-py3-none-any.whl ${wheel_dir}/livingproof_local_candidate-0.1.0-py3-none-any.whl" >> "$GITHUB_OUTPUT"
+          echo "wheel=${wheel_dir}/livingproof_verifier-20.10.0-py3-none-any.whl ${wheel_dir}/livingproof_local_candidate-0.1.0-py3-none-any.whl" >> "$GITHUB_OUTPUT"
           echo "checksums=${wheel_dir}/SHA256SUMS" >> "$GITHUB_OUTPUT"
           echo "config=${wheel_dir}/config.json" >> "$GITHUB_OUTPUT"
       - name: Exercise the action with local wheel artifacts in the container image
@@ -307,7 +307,7 @@ jobs:
         uses: ./
         with:
           image: ghcr.io/living-proof-labs/livingproof
-          image-version: 17.2.0
+          image-version: 17.2.1
           artifacts: ${{ steps.local-wheel.outputs.wheel }}
           checksums: ${{ steps.local-wheel.outputs.checksums }}
           config: ${{ steps.local-wheel.outputs.config }}
@@ -336,14 +336,14 @@ jobs:
               if line.strip()
           }
           assert doc["verdict"] == "PASS", doc
-          assert doc["provenance"]["image"]["version"] == "17.2.0", doc
-          assert doc["provenance"]["verifier_version"] == "20.9.0", doc
+          assert doc["provenance"]["image"]["version"] == "17.2.1", doc
+          assert doc["provenance"]["verifier_version"] == "20.10.0", doc
           assert doc["provenance"]["installed_packages"] == [
               {
                   "name": "livingproof-verifier",
-                  "version": "20.9.0",
-                  "wheel": "livingproof_verifier-20.9.0-py3-none-any.whl",
-                  "sha256": sums["livingproof_verifier-20.9.0-py3-none-any.whl"],
+                  "version": "20.10.0",
+                  "wheel": "livingproof_verifier-20.10.0-py3-none-any.whl",
+                  "sha256": sums["livingproof_verifier-20.10.0-py3-none-any.whl"],
               },
               {
                   "name": "livingproof-local-candidate",
