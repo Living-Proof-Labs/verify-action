@@ -90,18 +90,30 @@ def test_release_builds_the_manual_after_release_and_deploys_it() -> None:
     )
 
 
-def test_manual_and_pr_preview_workflows_pin_v2_4_1() -> None:
-    pin = "e242d29088af7929955361d6ac57ba33aa2de589"
-    assert f"build-manual@{pin}" in (WORKFLOWS / "manual.yml").read_text()
+def _manual_publisher_pin(text: str, action: str) -> tuple[str, str]:
+    origin = "Living-Proof-Labs/living-proof-labs.github.io/.github/actions/"
+    pins = re.findall(
+        rf"^[ \t]*(?:-[ \t]+)?uses:[ \t]+{re.escape(origin + action)}"
+        r"@([0-9a-f]{40})[ \t]+#[ \t]+(v\d+\.\d+\.\d+)[ \t]*$",
+        text,
+        re.MULTILINE,
+    )
+    assert len(pins) == 1, f"expected a full shared publisher pin for {action}"
+    return pins[0]
+
+
+def test_manual_and_pr_preview_workflows_share_one_immutable_publisher_pin() -> None:
+    manual_text = (WORKFLOWS / "manual.yml").read_text()
+    pin = _manual_publisher_pin(manual_text, "build-manual")
     release_text = (WORKFLOWS / "release.yml").read_text()
-    assert f"build-manual@{pin}" in release_text
-    assert f"publish-pr-previews@{pin}" in release_text
+    assert _manual_publisher_pin(release_text, "build-manual") == pin
+    assert _manual_publisher_pin(release_text, "publish-pr-previews") == pin
     assert "upload-pages-artifact@" not in release_text
     assert "steps.assemble.outputs.published == 'true'" in release_text
 
     previews_text = (WORKFLOWS / "manual-previews.yml").read_text()
-    assert f"resolve-latest-release@{pin}" in previews_text
-    assert f"publish-pr-previews@{pin}" in previews_text
+    assert _manual_publisher_pin(previews_text, "resolve-latest-release") == pin
+    assert _manual_publisher_pin(previews_text, "publish-pr-previews") == pin
     assert "allow-missing-release-bundle: 'true'" in previews_text
     assert "upload-pages-artifact@" not in previews_text
     assert "steps.assemble.outputs.published == 'true'" in previews_text
