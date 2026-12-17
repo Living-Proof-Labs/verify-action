@@ -2422,7 +2422,4 @@ sys.exit(2)
         assert str(installed_json) in chowned_targets
         assert str((ws / "results").resolve()) in chowned_targets
         assert str((rtemp / "livingproof-verifier-result.env").resolve()) in chowned_targets
-        if verifier_rc == 0:
-            assert gout.is_file()
-        else:
-            assert not gout.exists()
+        assert _outputs(gout) == {"run_json": "/tmp/r.json", "run_id": "1", "verdict": "PASS"}
