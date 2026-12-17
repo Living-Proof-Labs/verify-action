@@ -1143,8 +1143,10 @@ if args[:1] == ["run"]:
         else:
             i += 1
     assert "LIVINGPROOF_VERIFIER_RESULT_FILE" not in container_env, container_env
+    gout = container_env.get("GITHUB_OUTPUT", "").strip()
+    calls[-1]["github_output_existed"] = bool(gout and Path(gout).exists())
+    capture.write_text("\\n".join(json.dumps(c) for c in calls) + "\\n", encoding="utf-8")
     if {write_result!r}:
-        gout = container_env.get("GITHUB_OUTPUT", "").strip()
         if gout:
             target = Path(gout)
             best_mode = None
@@ -2061,7 +2063,7 @@ def test_image_mode_does_not_precreate_nonexistent_github_output_inside_runner_t
     (ws / "config.json").write_text("{}", encoding="utf-8")
     rtemp = tmp_path / "runner-temp"
     rtemp.mkdir()
-    gout = rtemp / "nonexistent-output.txt"
+    gout = rtemp / "nested" / "nonexistent-output.txt"
     bin_dir = _stub_docker(tmp_path, run_rc=0, write_result=False)
     env = _base_env(tmp_path)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
@@ -2077,7 +2079,10 @@ def test_image_mode_does_not_precreate_nonexistent_github_output_inside_runner_t
     )
     assert completed.returncode == 0, completed.stderr
     assert not gout.exists()
-    mounts = _mount_targets(_docker_calls(tmp_path)[-1]["args"])
+    assert not (rtemp / "nested").exists()
+    run_call = _docker_calls(tmp_path)[-1]
+    assert not run_call["github_output_existed"]
+    mounts = _mount_targets(run_call["args"])
     assert f"{gout.resolve()}:{gout.resolve()}" not in mounts
     assert f"{rtemp.resolve()}:{rtemp.resolve()}" in mounts
 
