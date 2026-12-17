@@ -40,6 +40,13 @@ and `checksums` takes the matching `SHA256SUMS` path. When `image` is set, those
 and checksums paths are mounted read-only; validation and mixing rules remain in
 `livingproof install`.
 
+When any install input runs, the action captures `livingproof install --json` output
+into a temporary file and passes its path through `LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES`,
+so a verifier release that supports it (`livingproof-verifier` 20.9.0 or later with
+`livingproof` 17.2.0 or later) records each installed package's name, version, exact
+wheel filename, and verified SHA-256 digest in `run.json` `provenance.installed_packages`.
+When no install step runs, `LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES` is cleared.
+
 ## Simulator
 
 The optional `sim` input names a simulator. The action passes it to the verifier as
