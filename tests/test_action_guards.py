@@ -709,6 +709,9 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "artifacts: ${{ steps.local-wheel.outputs.wheel }}" in image_job
     assert "checksums: ${{ steps.local-wheel.outputs.checksums }}" in image_job
     assert 'doc["evaluators"][0]["id"] == "local-candidate-evaluator"' in image_job
+    assert "image-version: 17.2.0" in image_job
+    assert "verifier-version: 20.9.0" in image_job
+    assert 'provenance["installed_packages"]' in image_job
     gate = _job(text, "verification-gate")
     assert "exercise-image" in gate
 
@@ -1514,12 +1517,34 @@ def test_readme_and_docs_describe_package_override_inputs_like_report_action():
         assert "`NAME=VERSION`" in text, path
 
 
-def _stub_livingproof_multi(tmp_path: Path, *, install_rc: int = 0) -> tuple[Path, Path]:
+def _stub_livingproof_multi(
+    tmp_path: Path,
+    *,
+    install_rc: int = 0,
+    install_stdout: str | None = None,
+) -> tuple[Path, Path]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     capture = tmp_path / "livingproof-calls.jsonl"
+    sample_stdout = (
+        install_stdout
+        if install_stdout is not None
+        else json.dumps(
+            {
+                "installed": [
+                    {
+                        "name": "pkg",
+                        "version": "1.0.0",
+                        "wheel": "pkg-1.0.0-py3-none-any.whl",
+                        "sha256": "a" * 64,
+                    }
+                ]
+            }
+        )
+    )
     script = f"""#!/usr/bin/env python3
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -1528,12 +1553,21 @@ calls = []
 if capture.exists():
     calls = [json.loads(line) for line in capture.read_text(encoding="utf-8").splitlines() if line]
 args = sys.argv[1:]
-calls.append(args)
+installed_env = os.environ.get("LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES")
+installed_contents = None
+if installed_env:
+    p = Path(installed_env)
+    if p.is_file():
+        installed_contents = p.read_text(encoding="utf-8")
+calls.append({{"args": args, "installed_env": installed_env, "installed_contents": installed_contents}})
 capture.write_text("\\n".join(json.dumps(c) for c in calls) + "\\n", encoding="utf-8")
 if args[:1] == ["install"]:
     if {install_rc!r} != 0:
+        print("partial-not-json")
         print("install failed", file=sys.stderr)
-    sys.exit({install_rc!r})
+        sys.exit({install_rc!r})
+    print({sample_stdout!r})
+    sys.exit(0)
 sys.exit(0)
 """
     lp_bin = bin_dir / "livingproof"
@@ -1542,10 +1576,14 @@ sys.exit(0)
     return bin_dir, capture
 
 
-def _lp_calls(capture: Path) -> list[list[str]]:
+def _lp_records(capture: Path) -> list[dict[str, object]]:
     if not capture.exists():
         return []
     return [json.loads(line) for line in capture.read_text(encoding="utf-8").splitlines() if line]
+
+
+def _lp_calls(capture: Path) -> list[list[str]]:
+    return [record["args"] for record in _lp_records(capture)]
 
 
 def test_run_sh_installs_exact_versions_before_verifier_run(tmp_path):
@@ -1565,6 +1603,7 @@ def test_run_sh_installs_exact_versions_before_verifier_run(tmp_path):
     assert _lp_calls(capture) == [
         [
             "install",
+            "--json",
             "livingproof-verifier=20.2.5",
             "livingproof-sim-mujoco=5.1.0",
             "livingproof-unitree-g1=3.0.0",
@@ -1595,6 +1634,7 @@ def test_run_sh_packages_supports_multiline_input(tmp_path):
     assert completed.returncode == 0, completed.stderr
     assert _lp_calls(capture)[0] == [
         "install",
+        "--json",
         "livingproof-sim-mujoco=5.1.0",
         "livingproof-unitree-g1=3.0.0",
     ]
@@ -1636,7 +1676,7 @@ def test_run_sh_packages_does_not_glob_expand(tmp_path):
 
     completed = _run_action(tmp_path, env)
     assert completed.returncode == 0, completed.stderr
-    assert _lp_calls(capture)[0] == ["install", "pkg-*"]
+    assert _lp_calls(capture)[0] == ["install", "--json", "pkg-*"]
 
 
 def test_run_sh_install_failure_stops_before_verifier_run(tmp_path):
@@ -1644,8 +1684,11 @@ def test_run_sh_install_failure_stops_before_verifier_run(tmp_path):
     config = tmp_path / "config.json"
     config.write_text("{}", encoding="utf-8")
     output = tmp_path / "results"
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
     env = _base_env(tmp_path)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["RUNNER_TEMP"] = str(rtemp)
     env["INPUT_CONFIG"] = str(config)
     env["INPUT_OUTPUT"] = str(output)
     env["INPUT_VERIFIER_VERSION"] = "20.2.5"
@@ -1653,7 +1696,8 @@ def test_run_sh_install_failure_stops_before_verifier_run(tmp_path):
     completed = _run_action(tmp_path, env)
     assert completed.returncode == 1
     assert "install failed" in completed.stderr
-    assert _lp_calls(capture) == [["install", "livingproof-verifier=20.2.5"]]
+    assert _lp_calls(capture) == [["install", "--json", "livingproof-verifier=20.2.5"]]
+    assert not (rtemp / "livingproof-installed-packages.json").exists()
 
 
 def test_image_mode_with_package_overrides_installs_runs_and_chowns_in_one_container(tmp_path):
@@ -1692,13 +1736,17 @@ def test_image_mode_with_package_overrides_installs_runs_and_chowns_in_one_conta
     run_args = calls[2]["args"]
     assert "--entrypoint" in run_args and run_args[run_args.index("--entrypoint") + 1] == "bash"
     assert "--user" not in run_args
+    expected_installed = str((rtemp / "livingproof-installed-packages.json").resolve())
+    assert f"LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES={expected_installed}" in run_args
     image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
     tail = run_args[image_idx + 1 :]
     assert tail[0] == "-c"
-    assert 'livingproof install "${@:1:install_count}"' in tail[1]
+    assert 'livingproof install --json "${@:1:install_count}" > "$installed_file"' in tail[1]
+    assert 'rm -f "$installed_file"' in tail[1]
     assert 'livingproof verifier run --config "$config_arg" --output "$output_arg"' in tail[1]
     assert 'chown -R "${host_uid}:${host_gid}" "$output_arg"' in tail[1]
-    assert tail[2:9] == [
+    assert 'chown "${host_uid}:${host_gid}" "$installed_file"' in tail[1]
+    assert tail[2:10] == [
         "_",
         "2",
         str(os.getuid()),
@@ -1706,8 +1754,9 @@ def test_image_mode_with_package_overrides_installs_runs_and_chowns_in_one_conta
         str(config.resolve()),
         str((ws / "results" / "container-install").resolve()),
         str((rtemp / "livingproof-verifier-result.env").resolve()),
+        expected_installed,
     ]
-    assert tail[9:] == ["livingproof-verifier=20.2.5", "livingproof-evaluator=4.3.13"]
+    assert tail[10:] == ["livingproof-verifier=20.2.5", "livingproof-evaluator=4.3.13"]
     assert gout.read_text(encoding="utf-8").splitlines() == [
         "run_json=/tmp/run.json",
         "run_id=0123",
@@ -1851,8 +1900,11 @@ def test_run_sh_passes_artifacts_and_checksums_on_host_path(tmp_path):
     sums_dir.mkdir()
     sums = sums_dir / "SHA256SUMS"
     output = tmp_path / "results"
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
     env = _base_env(tmp_path)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["RUNNER_TEMP"] = str(rtemp)
     env["INPUT_CONFIG"] = str(config)
     env["INPUT_OUTPUT"] = str(output)
     env["INPUT_ARTIFACTS"] = f"{whl_a} {whl_b}"
@@ -1863,6 +1915,7 @@ def test_run_sh_passes_artifacts_and_checksums_on_host_path(tmp_path):
     assert _lp_calls(capture) == [
         [
             "install",
+            "--json",
             "--artifact",
             str(whl_a),
             "--artifact",
@@ -1879,6 +1932,20 @@ def test_run_sh_passes_artifacts_and_checksums_on_host_path(tmp_path):
             str(output),
         ],
     ]
+    verifier_record = _lp_records(capture)[1]
+    assert verifier_record["installed_env"] == str(
+        (rtemp / "livingproof-installed-packages.json").resolve()
+    )
+    assert json.loads(verifier_record["installed_contents"]) == {
+        "installed": [
+            {
+                "name": "pkg",
+                "version": "1.0.0",
+                "wheel": "pkg-1.0.0-py3-none-any.whl",
+                "sha256": "a" * 64,
+            }
+        ]
+    }
 
 
 def test_run_sh_artifacts_supports_multiline_and_does_not_glob_expand(tmp_path):
@@ -1899,6 +1966,7 @@ def test_run_sh_artifacts_supports_multiline_and_does_not_glob_expand(tmp_path):
     assert completed.returncode == 0, completed.stderr
     assert _lp_calls(capture)[0] == [
         "install",
+        "--json",
         "--artifact",
         "*.whl",
         "--artifact",
@@ -1913,11 +1981,11 @@ def test_run_sh_artifacts_supports_multiline_and_does_not_glob_expand(tmp_path):
     [
         (
             {"INPUT_ARTIFACTS": "dist/a.whl"},
-            ["install", "--artifact", "dist/a.whl"],
+            ["install", "--json", "--artifact", "dist/a.whl"],
         ),
         (
             {"INPUT_CHECKSUMS": "dist/SHA256SUMS"},
-            ["install", "--checksums", "dist/SHA256SUMS"],
+            ["install", "--json", "--checksums", "dist/SHA256SUMS"],
         ),
         (
             {
@@ -1928,6 +1996,7 @@ def test_run_sh_artifacts_supports_multiline_and_does_not_glob_expand(tmp_path):
             },
             [
                 "install",
+                "--json",
                 "livingproof-verifier=20.2.5",
                 "livingproof-sim-mujoco=5.1.0",
                 "--artifact",
@@ -1974,6 +2043,101 @@ def test_run_sh_skips_install_when_artifact_inputs_are_empty_or_whitespace(tmp_p
     assert _lp_calls(capture) == [
         ["verifier", "run", "--config", str(config), "--output", str(output)],
     ]
+
+
+def test_run_sh_host_pypi_override_forwards_exact_install_json_stdout(tmp_path):
+    payload = json.dumps(
+        {
+            "installed": [
+                {
+                    "name": "livingproof-verifier",
+                    "version": "22.0.0",
+                    "wheel": "livingproof_verifier-22.0.0-py3-none-any.whl",
+                    "sha256": "b" * 64,
+                }
+            ]
+        }
+    )
+    bin_dir, capture = _stub_livingproof_multi(tmp_path, install_stdout=payload)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    env = _base_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["RUNNER_TEMP"] = str(rtemp)
+    env["INPUT_CONFIG"] = str(config)
+    env["INPUT_OUTPUT"] = str(tmp_path / "results")
+    env["INPUT_VERIFIER_VERSION"] = "22.0.0"
+
+    completed = _run_action(tmp_path, env)
+    assert completed.returncode == 0, completed.stderr
+    records = _lp_records(capture)
+    assert [r["args"] for r in records] == [
+        ["install", "--json", "livingproof-verifier=22.0.0"],
+        ["verifier", "run", "--config", str(config), "--output", str(tmp_path / "results")],
+    ]
+    assert records[1]["installed_env"] == str(
+        (rtemp / "livingproof-installed-packages.json").resolve()
+    )
+    assert records[1]["installed_contents"] == f"{payload}\n"
+
+
+def test_run_sh_no_install_clears_inherited_installed_packages_env_on_host_and_container(tmp_path):
+    bin_dir, capture = _stub_livingproof_multi(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    rtemp = tmp_path / "runner-temp"
+    rtemp.mkdir()
+    host_env = _base_env(tmp_path)
+    host_env["PATH"] = f"{bin_dir}{os.pathsep}{host_env.get('PATH', '')}"
+    host_env["RUNNER_TEMP"] = str(rtemp)
+    host_env["LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES"] = "/stale/inherited.json"
+    host_env["INPUT_CONFIG"] = str(config)
+    host_env["INPUT_OUTPUT"] = str(tmp_path / "host-results")
+
+    completed = _run_action(tmp_path, host_env)
+    assert completed.returncode == 0, completed.stderr
+    records = _lp_records(capture)
+    assert len(records) == 1
+    assert records[0]["args"][:2] == ["verifier", "run"]
+    assert records[0]["installed_env"] == ""
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "config.json").write_text("{}", encoding="utf-8")
+    docker_bin = _stub_docker(
+        tmp_path,
+        repo_digests=["ghcr.io/living-proof-labs/livingproof@sha256:" + "ab" * 32],
+        cached=True,
+    )
+    cont_env = _base_env(tmp_path)
+    cont_env["PATH"] = f"{docker_bin}{os.pathsep}{cont_env.get('PATH', '')}"
+    cont_env["GITHUB_WORKSPACE"] = str(ws)
+    cont_env["RUNNER_TEMP"] = str(rtemp)
+    cont_env["LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES"] = "/stale/inherited.json"
+    cont_env["INPUT_IMAGE"] = "ghcr.io/living-proof-labs/livingproof:17.0.15"
+    cont_env["INPUT_CONFIG"] = "config.json"
+    cont_env["INPUT_OUTPUT"] = "out"
+
+    completed_c = subprocess.run(
+        ["bash", str(RUN_SH)], check=False, capture_output=True, text=True, env=cont_env, cwd=ws
+    )
+    assert completed_c.returncode == 0, completed_c.stderr
+    run_args = _docker_calls(tmp_path)[-1]["args"]
+    assert "LIVINGPROOF_VERIFIER_INSTALLED_PACKAGES=" in run_args
+
+
+def test_action_wrapper_stays_thin_without_parsing_installed_packages_json():
+    run_text = RUN_SH.read_text(encoding="utf-8")
+    action_text = ACTION.read_text(encoding="utf-8")
+    for text in (run_text, action_text):
+        assert "json.loads" not in text
+        assert "jq " not in text
+        assert '"installed"' not in text
+        assert '"sha256"' not in text
+        assert '"wheel"' not in text
+        assert "python" not in text
 
 
 def test_image_mode_with_artifacts_and_checksums_mounts_ro_resolves_symlinks_and_passes_args(
@@ -2043,8 +2207,9 @@ def test_image_mode_with_artifacts_and_checksums_mounts_ro_resolves_symlinks_and
 
     image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
     tail = run_args[image_idx + 1 :]
+    expected_installed = str((rtemp / "livingproof-installed-packages.json").resolve())
     assert tail[0] == "-c"
-    assert tail[2:9] == [
+    assert tail[2:10] == [
         "_",
         "6",
         str(os.getuid()),
@@ -2052,8 +2217,9 @@ def test_image_mode_with_artifacts_and_checksums_mounts_ro_resolves_symlinks_and
         str(config.resolve()),
         str((ws_real / "results" / "container-artifact").resolve()),
         str((rtemp / "livingproof-verifier-result.env").resolve()),
+        expected_installed,
     ]
-    assert tail[9:] == [
+    assert tail[10:] == [
         "--artifact",
         str(real_wheel.resolve()),
         "--artifact",
@@ -2106,7 +2272,7 @@ def test_image_mode_with_artifacts_in_runner_temp_and_missing_path_does_not_dupl
 
     image_idx = run_args.index("ghcr.io/living-proof-labs/livingproof:17.0.15")
     tail = run_args[image_idx + 1 :]
-    assert tail[9:] == [
+    assert tail[10:] == [
         "--artifact",
         str(wheel.resolve()),
         "--artifact",
