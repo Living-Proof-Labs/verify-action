@@ -708,6 +708,7 @@ def test_exercise_workflow_passes_the_fixture_inputs():
     assert "id: exercise-artifacts" in image_job
     assert "artifacts: ${{ steps.local-wheel.outputs.wheel }}" in image_job
     assert "checksums: ${{ steps.local-wheel.outputs.checksums }}" in image_job
+    assert 'doc["evaluators"][0]["id"] == "local-candidate-evaluator"' in image_job
     gate = _job(text, "verification-gate")
     assert "exercise-image" in gate
 

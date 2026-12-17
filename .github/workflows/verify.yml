@@ -136,6 +136,7 @@ jobs:
           python3 - "$wheel_dir" <<'PYTHON'
           import base64
           import hashlib
+          import json
           import sys
           import zipfile
           from pathlib import Path
@@ -157,6 +158,51 @@ jobs:
               "Root-Is-Purelib: true\n"
               "Tag: py3-none-any\n"
           ).encode("utf-8")
+          main_py = '''import argparse
+          import hashlib
+          import json
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="none"/></svg>'
+          parser = argparse.ArgumentParser()
+          parser.add_argument("manifest", type=Path)
+          parser.add_argument("--out", type=Path, required=True)
+          args = parser.parse_args()
+          stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+          doc = {
+              "format": "livingproof-evaluator-result/2.0.0",
+              "evaluator": {
+                  "id": "local-candidate-evaluator",
+                  "version": "0.1.0",
+                  "execution": "deterministic",
+                  "display_name": "Local candidate evaluator",
+                  "publisher": "verify-action-ci",
+                  "icon": ICON,
+              },
+              "inputs": [
+                  {
+                      "role": "evidence-manifest",
+                      "uri": args.manifest.name,
+                      "sha256": hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
+                  }
+              ],
+              "timestamps": {"started_at": stamp, "completed_at": stamp},
+              "descriptor": {
+                  "title": "Local candidate evaluator",
+                  "purpose": "CI fixture proving a locally installed wheel ran inside the container.",
+                  "version": "0.1.0",
+                  "tier": "verdict",
+                  "kind": "Test fixture",
+                  "icon": ICON,
+                  "icon_accessible_name": "Local candidate evaluator",
+                  "success_copy": "Installed local candidate wheel executed.",
+              },
+              "scenario": {"verdict": "PASS", "summary": "Installed local candidate wheel executed."},
+          }
+          args.out.parent.mkdir(parents=True, exist_ok=True)
+          args.out.write_text(json.dumps(doc), encoding="utf-8")
+          '''.encode("utf-8")
 
           def record_line(path: str, data: bytes) -> str:
               digest = (
@@ -168,6 +214,7 @@ jobs:
 
           files = {
               f"{name}/__init__.py": b"# local candidate fixture\n",
+              f"{name}/__main__.py": main_py,
               f"{dist_info}/METADATA": metadata,
               f"{dist_info}/WHEEL": wheel_meta,
           }
@@ -182,9 +229,32 @@ jobs:
 
           digest = hashlib.sha256(wheel_path.read_bytes()).hexdigest()
           (out_dir / "SHA256SUMS").write_text(f"{digest}  {wheel_name}\n", encoding="utf-8")
+          (out_dir / "config.json").write_text(
+              json.dumps(
+                  {
+                      "format": "livingproof-verifier-config/2.0.0",
+                      "trial": {"name": "verify-action-local-artifact-fixture"},
+                      "evaluators": [
+                          {
+                              "format": "livingproof-evaluator-implementation/2",
+                              "id": "local-candidate-evaluator",
+                              "grading": "none",
+                              "entrypoint": {"module": name},
+                              "arguments": ["{evidence_manifest}", "--out", "{result}"],
+                              "exit_codes": {"0": "result", "2": "refused"},
+                              "result": "livingproof-evaluator-result/2.0.0",
+                          }
+                      ],
+                  },
+                  indent=2,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
           PYTHON
           echo "wheel=${wheel_dir}/livingproof_local_candidate-0.1.0-py3-none-any.whl" >> "$GITHUB_OUTPUT"
           echo "checksums=${wheel_dir}/SHA256SUMS" >> "$GITHUB_OUTPUT"
+          echo "config=${wheel_dir}/config.json" >> "$GITHUB_OUTPUT"
       - name: Exercise the action with local wheel artifacts in the container image
         id: exercise-artifacts
         uses: ./
@@ -193,7 +263,7 @@ jobs:
           image-version: 17.0.15
           artifacts: ${{ steps.local-wheel.outputs.wheel }}
           checksums: ${{ steps.local-wheel.outputs.checksums }}
-          config: fixtures/container-config.json
+          config: ${{ steps.local-wheel.outputs.config }}
           output: results/container-artifact
           robot: mock
           sim: mock
@@ -214,6 +284,8 @@ jobs:
           doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           assert doc["verdict"] == "PASS", doc
           assert doc["provenance"]["image"]["version"] == "17.0.15", doc
+          assert doc["evaluators"][0]["id"] == "local-candidate-evaluator", doc
+          assert doc["evaluators"][0]["version"] == "0.1.0", doc
           PYTHON
   manual:
     if: github.event.action != 'closed'
