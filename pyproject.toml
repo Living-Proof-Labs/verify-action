@@ -4,11 +4,11 @@ version = "0.0.0"
 description = "Thin GitHub Action that calls livingproof verifier run."
 requires-python = ">=3.12"
 dependencies = [
-    "livingproof==17.8.1",
+    "livingproof==17.8.3",
     # 18.0.0 reads livingproof-verifier-config/2.0.0 (verifier#89);
     # 20.10.0 writes GITHUB_OUTPUT directly on zero and non-zero exits (verifier#135).
     "livingproof-verifier>=20.10.0",
-    "livingproof-evaluator==4.4.8",
+    "livingproof-evaluator==4.4.9",
 ]
 
 [dependency-groups]
