@@ -12,7 +12,7 @@ Reusable GitHub Actions workflow (YAML) and the Living Proof image.
 
 Set `image` (and optionally `image-version`) to run inside a Living Proof container image, or leave `image` empty when `livingproof` is already on `PATH` (for example by running the job in the Living Proof image). The action calls `livingproof verifier run --config … --output …` and saves the results folder. It returns `run_id`, `verdict`, and `run_json`. It does not post pull request comments, check-run summaries, or publications.
 
-`ghcr.io/living-proof-labs/livingproof:4.0.3` still ships verifier 10. The `runs/<id>/` results layout needs verifier 11 or later, until that image is rebuilt ([livingproof#261](https://github.com/Living-Proof-Labs/livingproof/issues/261)).
+The `runs/<id>/` results layout needs `livingproof-verifier` 11 or later, and `livingproof-verifier-config/2.0.0` needs `livingproof-verifier` 18.0.0 or later (`ghcr.io/living-proof-labs/livingproof:17.9.0` ships `livingproof-verifier` 20.18.3).
 
 A recorded FAIL exits 0, because the run completed and its results were saved. Gate on the `verdict` output.
 
@@ -22,11 +22,11 @@ When `livingproof verifier run` exits non-zero after recording its run, `livingp
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    container: ghcr.io/living-proof-labs/livingproof:4.0.3
+    container: ghcr.io/living-proof-labs/livingproof:17.9.0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: verify
-        uses: Living-Proof-Labs/verify-action@v1.2.0
+        uses: Living-Proof-Labs/verify-action@v2.0.13
         with:
           config: verifier.json
           output: results
