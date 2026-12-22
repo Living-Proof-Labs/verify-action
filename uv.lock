@@ -67,16 +67,16 @@ wheels = [
 
 [[package]]
 name = "livingproof"
-version = "17.8.16"
+version = "17.8.17"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "livingproof-common" },
     { name = "packaging" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/6c/b646ae1ded16d696379147f45cfac655088779afd2f82dd6e876083bdd71/livingproof-17.8.16.tar.gz", hash = "sha256:4baff0d6ca83e0fddfe870d7f8775d487e164e419138dfed6b85197da3d339c5", size = 438170, upload-time = "2026-12-21T12:17:08.766Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/ee/a7e1bfbfe7595ab03bbdd2f5832aaf79a1580bcaf58c8220228ea199ae0a/livingproof-17.8.17.tar.gz", hash = "sha256:ee9dd6a49e5e363e6d516f9adfb84f013142aa34ea168f120ed9e12e6a74d4df", size = 438003, upload-time = "2026-12-21T23:20:21.266Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/f4/65c2d0a24fd778100f8653e41f9eb71e825f1cb42a9a1231a80ec7ab6946/livingproof-17.8.16-py3-none-any.whl", hash = "sha256:a6dad0eec48af96aae9adced5ce8b71789a7d307f92a6f34b9c8a4662ae87ded", size = 48286, upload-time = "2026-12-21T12:17:07.236Z" },
+    { url = "https://files.pythonhosted.org/packages/53/5b/a7235d80c63c16cb8d1d2fbe6708171c9a4977c22f1c6cadc80741878c8c/livingproof-17.8.17-py3-none-any.whl", hash = "sha256:f95cad283ee00fb410397b370f683b89cef38a32090b287ecb9196d2647d5f97", size = 48285, upload-time = "2026-12-21T23:20:19.98Z" },
 ]
 
 [[package]]
@@ -149,7 +149,7 @@ wheels = [
 
 [[package]]
 name = "livingproof-verifier"
-version = "20.18.1"
+version = "20.18.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -161,9 +161,9 @@ dependencies = [
     { name = "livingproof-worlds" },
     { name = "mcap" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d4/ee/2351b69f8ac551fcd6b5e5a2c71c329fcf7511e0603de095c66d83cc64d2/livingproof_verifier-20.18.1.tar.gz", hash = "sha256:9eeb04e437cdc0fcc1f5aadf3d07b6b9c31242bb5a7af97480727d241165d00b", size = 307888, upload-time = "2026-12-21T01:43:18.535Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/b9/47ee623b0053d919dda4519895d8ebcedf3551c098438b4819e30302a0da/livingproof_verifier-20.18.2.tar.gz", hash = "sha256:e97911965a83379f004aa1c3bb91f3d0cffbe5b3cea97da0fbfcdb18c4832cb1", size = 307876, upload-time = "2026-12-22T05:27:57.422Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/70/8eeedf628d551a0e1e58ca7fc568dc01a84f2d705dc9008dfc155956dd1e/livingproof_verifier-20.18.1-py3-none-any.whl", hash = "sha256:3828417fc38a4a42386b352843f83ea7ba496e3a356f56514517bfeafa39a250", size = 93656, upload-time = "2026-12-21T01:43:17.165Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/28/dadfdfec656dcf9ef8799b14cd40488b7f8520755b0316c9904697f6f15f/livingproof_verifier-20.18.2-py3-none-any.whl", hash = "sha256:bd98b7410f47336d685e97b3ac1f138b808264d2eeba3a2af659fa3673636612", size = 93656, upload-time = "2026-12-22T05:27:56.214Z" },
 ]
 
 [[package]]
@@ -445,7 +445,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "livingproof", specifier = "==17.8.16" },
+    { name = "livingproof", specifier = "==17.8.17" },
     { name = "livingproof-evaluator", specifier = "==4.5.2" },
     { name = "livingproof-verifier", specifier = ">=20.10.0" },
 ]
