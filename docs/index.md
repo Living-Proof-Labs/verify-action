@@ -10,9 +10,9 @@ verdict immediately. No report generation or publication.
 ## Current limits
 
 - When `image` is empty, `livingproof` must be on `PATH` (for example by running the
-  job in the Living Proof image). `ghcr.io/living-proof-labs/livingproof:4.0.3` still
-  ships verifier 10; the `runs/<id>/` results layout needs verifier 11 or later until
-  that image is rebuilt.
+  job in `ghcr.io/living-proof-labs/livingproof:17.9.0`). The `runs/<id>/` results
+  layout needs `livingproof-verifier` 11 or later, and
+  `livingproof-verifier-config/2.0.0` needs `livingproof-verifier` 18.0.0 or later.
 - A recorded FAIL exits 0, because the run completed and its results were saved. Gate
   on the `verdict` output.
 - When `livingproof verifier run` exits non-zero after recording its run, `livingproof-verifier` 20.10.0 or later writes `run_id`, `verdict`, and `run_json` directly to `GITHUB_OUTPUT`, and the step still fails with the verifier's exit code. A later step can save that run with `if: ${{ !cancelled() && steps.verify.outputs.run_id != '' }}`.

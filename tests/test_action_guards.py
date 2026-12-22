@@ -632,10 +632,14 @@ def test_evaluator_ships_all_mock_descriptors():
 
 def test_readme_uses_the_livingproof_image():
     text = README.read_text(encoding="utf-8")
-    assert "ghcr.io/living-proof-labs/livingproof:4.0.3" in text
-    assert "still ships verifier 10" in text
-    assert "needs verifier 11 or later" in text
-    assert "https://github.com/Living-Proof-Labs/livingproof/issues/261" in text
+    index = (ROOT / "docs" / "index.md").read_text(encoding="utf-8")
+    assert "ghcr.io/living-proof-labs/livingproof:17.9.0" in text
+    assert "ghcr.io/living-proof-labs/livingproof:17.9.0" in index
+    assert "Living-Proof-Labs/verify-action@v2.0.13" in text
+    assert "4.0.3" not in text
+    assert "4.0.3" not in index
+    assert "livingproof/issues/261" not in text
+    assert "livingproof-verifier-config/2.0.0" in text
     assert "livingproof verifier run" in text
     assert "config:" in text
     assert "output:" in text
