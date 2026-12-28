@@ -3,9 +3,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -125,3 +131,49 @@ def test_manual_and_pr_preview_workflows_share_one_immutable_publisher_pin() -> 
     assert "upload-pages-artifact@" not in previews_text
     assert not re.search(r"uses:\s+actions/deploy-pages@", previews_text)
     assert "steps.assemble.outputs.published == 'true'" in previews_text
+
+
+@pytest.mark.parametrize(
+    ("id_payload", "name_payload", "expect_success"),
+    [
+        (b"release tar", b"release tar", True),
+        (None, b"release tar", False),
+        (b"release tar", None, False),
+        (b"wrong tar", b"release tar", False),
+        (b"release tar", b"wrong tar", False),
+        (b"wrong tar", b"wrong tar", False),
+    ],
+)
+def test_release_readback_checks_both_flat_downloads(
+    tmp_path: Path, id_payload: bytes | None, name_payload: bytes | None, expect_success: bool
+) -> None:
+    deploy = _job(WORKFLOWS / "release.yml", "deploy-docs")
+    # Execute the actual release guard, not a duplicate of its digest logic.
+    guard = re.search(
+        r"^      - name: Require matching ID and name readback of the exact tar\n"
+        r".*?^        run: \|\n(.*?)(?=^      - name:)",
+        deploy,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert guard, "missing exact tar readback guard"
+    script = textwrap.dedent(guard[1])
+    id_dir = tmp_path / "pages-id-first"
+    name_dir = tmp_path / "pages-name-first"
+    for directory, payload in ((id_dir, id_payload), (name_dir, name_payload)):
+        directory.mkdir()
+        if payload is not None:
+            (directory / "artifact.tar").write_bytes(payload)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={
+            **os.environ,
+            "EXPECTED_TAR": hashlib.sha256(b"release tar").hexdigest(),
+            "EXPECTED_NAME": "github-pages-v2.0.23-test",
+            "ID_READBACK": str(id_dir),
+            "NAME_READBACK": str(name_dir),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) == expect_success, result.stderr
