@@ -108,7 +108,9 @@ jobs:
           test -n "$EXPECTED_NAME"
           test -n "$ID_READBACK"
           test -n "$NAME_READBACK"
-          for path in "$ID_READBACK/$EXPECTED_NAME" "$NAME_READBACK"; do
+          # download-artifact v8 extracts a single artifact directly into download-path,
+          # including the ID-based lookup. Keep independent ID and name digest checks.
+          for path in "$ID_READBACK" "$NAME_READBACK"; do
             test -f "$path/artifact.tar"
             digest=$(sha256sum "$path/artifact.tar")
             test "${digest%% *}" = "$EXPECTED_TAR"
