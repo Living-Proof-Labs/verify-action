@@ -635,7 +635,8 @@ def test_readme_uses_the_livingproof_image():
     index = (ROOT / "docs" / "index.md").read_text(encoding="utf-8")
     assert "ghcr.io/living-proof-labs/livingproof:17.9.0" in text
     assert "ghcr.io/living-proof-labs/livingproof:17.9.0" in index
-    assert "Living-Proof-Labs/verify-action@v2.0.13" in text
+    assert "https://docs.livingprooflabs.com/verify-action/" in text
+    assert "Living-Proof-Labs/verify-action@v2.0.28" in text
     assert "4.0.3" not in text
     assert "4.0.3" not in index
     assert "livingproof/issues/261" not in text

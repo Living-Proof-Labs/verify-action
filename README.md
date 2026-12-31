@@ -1,5 +1,7 @@
 # verify-action
 
+**[Start here: documentation](https://docs.livingprooflabs.com/verify-action/)**
+
 ## Scope
 
 Run verification and save the result. Return the run reference and any recorded verdict immediately. No report generation or publication.
@@ -26,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: verify
-        uses: Living-Proof-Labs/verify-action@v2.0.13
+        uses: Living-Proof-Labs/verify-action@v2.0.28
         with:
           config: verifier.json
           output: results
