@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: verify
-        uses: Living-Proof-Labs/verify-action@v2.0.27
+        uses: Living-Proof-Labs/verify-action@v2.0.28
         with:
           config: verifier.json
           output: results
