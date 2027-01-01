@@ -8,7 +8,7 @@ dependencies = [
     # 18.0.0 reads livingproof-verifier-config/2.0.0 (verifier#89);
     # 20.10.0 writes GITHUB_OUTPUT directly on zero and non-zero exits (verifier#135).
     "livingproof-verifier>=20.10.0",
-    "livingproof-evaluator==4.5.18",
+    "livingproof-evaluator==4.5.19",
 ]
 
 [dependency-groups]
